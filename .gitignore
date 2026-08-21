@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Xcode user-specific files
+xcuserdata/
+*.xcuserdatad/
+*.xcuserstate
+*.xcscmblueprint
+
+# Xcode build products and derived data
+build/
+DerivedData/
+*.moved-aside
+*.xccheckout
+*.xcworkspace/xcuserdata/
+
+# Swift Package Manager
+.build/
+Packages/
