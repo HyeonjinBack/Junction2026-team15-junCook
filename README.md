@@ -1,7 +1,5 @@
 # ValleyRisk
 
-경상북도 계곡 정보를 제공하기 위한 프로젝트입니다.
-
 ## Git Convention
 
 ### Branch
