@@ -5,33 +5,47 @@
 
 import SwiftUI
 
-/// 계곡명 검색 바입니다.
-struct ValleySearchBar: View {
-    @Binding var text: String
+/// 검색 입력 화면으로 이동하는 서치바 모양 버튼입니다. (Figma 235:5084)
+struct ValleySearchBarButton: View {
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            TextField(
-                "",
-                text: $text,
-                prompt: Text("계곡명을 검색해보세요")
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Text("계곡명으로 검색해보세요")
                     .font(.pretendard(.medium, size: 16))
+                    .kerning(-0.4)
                     .foregroundStyle(Color.appGray400)
-            )
-            .font(.pretendard(.medium, size: 16))
-            .foregroundStyle(.black)
 
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.appGray400)
+                Spacer(minLength: 0)
+
+                SearchIcon()
+            }
+            .padding(16)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color.appGray300, lineWidth: 1)
+            )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(Color.appBg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .buttonStyle(.plain)
+    }
+}
+
+/// 검정 돋보기 아이콘입니다. (search 에셋)
+struct SearchIcon: View {
+    var body: some View {
+        Image("search")
+            .resizable()
+            .renderingMode(.template)
+            .scaledToFit()
+            .frame(width: 20, height: 20)
+            .foregroundStyle(.black)
     }
 }
 
 #Preview {
-    @Previewable @State var text = ""
-    return ValleySearchBar(text: $text).padding()
+    ValleySearchBarButton(action: {})
+        .padding()
+        .background(Color.appBg)
 }

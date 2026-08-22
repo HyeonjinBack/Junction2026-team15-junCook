@@ -26,6 +26,8 @@
 	<string>$(KMA_API_HUB_AUTH_KEY)</string>
 	<key>KMA_FORECAST_SERVICE_KEY</key>
 	<string>$(KMA_FORECAST_SERVICE_KEY)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>가까운 계곡의 안전 정보를 보여드리기 위해 위치가 필요해요.</string>
 	<key>TOUR_API_SERVICE_KEY</key>
 	<string>$(TOUR_API_SERVICE_KEY)</string>
 	<key>UIAppFonts</key>

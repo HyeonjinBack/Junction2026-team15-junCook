@@ -13,9 +13,9 @@ enum DashboardMockData {
 
     static let summary = DashboardSummaryDisplay(
         dateText: "8월 22일 토요일",
-        headlinePrefix: "지금 경상북도\n계곡의 평균 수위는\n",
+        headlinePrefix: "경북 계곡의 평균 수위는\n",
         headlineHighlight: "낮아지고",
-        headlineHighlightColor: .appBlue,
+        trend: .falling,
         headlineSuffix: " 있어요",
         gaugeFillRatio: 24 / 117,
         levelDeltaText: "-0.01m",
@@ -51,7 +51,7 @@ enum DashboardMockData {
                 MetricDisplay(label: "기온", value: "23.9℃"),
                 MetricDisplay(label: "풍속", value: "0.5m/s")
             ],
-            predictionText: "6시간 이내 수위 변화가 +0.50m로 예측돼요",
+            predictionText: "오늘 해당 지역은 비가 올 예정이에요. 수위가 급격히 높아질 수 있으니 주의하세요.",
             imageURL: nil,
             imageName: "ValleyPhotoSample"
         )

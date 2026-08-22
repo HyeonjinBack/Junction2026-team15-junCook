@@ -23,9 +23,9 @@ extension Color {
     /// 위험 배지
     static let appRed = Color(hex: 0xFF383C)
     /// 보통 등급 배지
-    static let appOrange = Color(hex: 0xFF9C40)
-    /// 양호 등급 배지
-    static let appGreen = Color(hex: 0x00CC81)
+    static let appYellow = Color(hex: 0xFFCC00)
+    /// 양호 등급 배지·유지 추세
+    static let appGreen = Color(hex: 0x34C759)
     /// 화면 배경
     static let appBg = Color(hex: 0xF5F5F5)
     /// 요약 칩 배경, 게이지 트랙

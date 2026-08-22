@@ -15,7 +15,7 @@ struct DashBoardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DashboardTopBar(onSettingsTap: {})
+            DashboardTopBar()
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
 
@@ -24,10 +24,8 @@ struct DashBoardView: View {
                 .padding(.top, 24)
 
             RiskSectionHeader(
-                title: "잠깐, 여기는 위험해요",
-                subtitle: "수위와 기상 정보를 바탕으로 위험도를 측정했어요",
-                updatedTimeText: summary.updatedTimeText,
-                onRefresh: onRefresh
+                title: "내 근처 계곡 상황",
+                subtitle: "나와 가까운 계곡의 안전 정보를 확인하세요"
             )
             .padding(.horizontal, 24)
             .padding(.top, 46)
@@ -38,7 +36,10 @@ struct DashBoardView: View {
             Spacer(minLength: 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.appBg.ignoresSafeArea())
+        .background(
+            LinearGradient(colors: [.white, .appBg], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        )
     }
 }
 

@@ -6,7 +6,7 @@
 import Foundation
 
 /// 검색 리스트 한 행의 표시 값입니다.
-struct ValleyListItemDisplay: Identifiable, Equatable, Hashable {
+struct ValleyListItemDisplay: Identifiable, Equatable, Hashable, Codable {
     let id: String
     let name: String
     let address: String
@@ -21,7 +21,7 @@ struct ValleyListItemDisplay: Identifiable, Equatable, Hashable {
 }
 
 /// 계곡 상세 화면의 표시 값입니다.
-struct ValleyDetailDisplay: Equatable {
+struct ValleyDetailDisplay: Equatable, Codable {
     let name: String
     let address: String
     let riskGrade: RiskGrade

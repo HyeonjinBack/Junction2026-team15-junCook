@@ -10,7 +10,6 @@ import SwiftUI
 enum AppTab: Hashable {
     case dashboard
     case search
-    case chat
 }
 
 struct ContentView: View {
@@ -19,9 +18,10 @@ struct ContentView: View {
 
     @StateObject private var viewModel = ContentViewModel()
     @State private var selectedTab: AppTab = .dashboard
-    @State private var previousTab: AppTab = .dashboard
     @State private var isChatbotPresented = false
     @State private var chatbotViewModel: ChatbotViewModel?
+    /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
+    @State private var isKeyboardVisible = false
 
     private let geminiRiskChatService = GeminiRiskChatService()
 
@@ -30,41 +30,52 @@ struct ContentView: View {
             TabView(selection: $selectedTab) {
                 Tab("홈", systemImage: "house.fill", value: AppTab.dashboard) {
                     // 실데이터가 오기 전에는 목 데이터를 스켈레톤으로 보여줍니다.
-                    if let summary = viewModel.dashboardSummary {
-                        DashBoardView(
-                            summary: summary,
-                            riskValleys: viewModel.riskValleyCards,
-                            onRefresh: {
-                                Task { await viewModel.fetchGyeongbukSummary() }
-                            }
-                        )
-                    } else {
-                        DashBoardView(
-                            summary: DashboardMockData.summary,
-                            riskValleys: DashboardMockData.riskValleys
-                        )
-                        .redacted(reason: .placeholder)
+                    Group {
+                        if let summary = viewModel.dashboardSummary {
+                            DashBoardView(
+                                summary: summary,
+                                riskValleys: viewModel.riskValleyCards,
+                                onRefresh: {
+                                    Task { await viewModel.fetchGyeongbukSummary() }
+                                }
+                            )
+                        } else {
+                            DashBoardView(
+                                summary: DashboardMockData.summary,
+                                riskValleys: DashboardMockData.riskValleys
+                            )
+                            .redacted(reason: .placeholder)
+                        }
                     }
+                    .toolbar(.hidden, for: .tabBar)
                 }
 
                 Tab("검색", systemImage: "water.waves", value: AppTab.search) {
                     // 실데이터가 오기 전에는 목 데이터로 표시합니다.
-                    if viewModel.searchItems.isEmpty {
-                        SearchView()
-                    } else {
-                        SearchView(
-                            items: viewModel.searchItems,
-                            regions: viewModel.searchRegions,
-                            detailProvider: { item in
-                                viewModel.searchDetails[item.id] ?? SearchMockData.detail(for: item)
-                            }
-                        )
+                    Group {
+                        if viewModel.searchItems.isEmpty {
+                            SearchView()
+                        } else {
+                            SearchView(
+                                items: viewModel.searchItems,
+                                regions: viewModel.searchRegions,
+                                detailProvider: { item in
+                                    viewModel.searchDetails[item.id] ?? SearchMockData.detail(for: item)
+                                }
+                            )
+                        }
                     }
+                    .toolbar(.hidden, for: .tabBar)
                 }
-
-                // 챗봇 탭은 화면 전환 대신 오버레이를 띄우는 버튼으로 동작합니다.
-                Tab("챗봇", systemImage: "ellipsis.message.fill", value: AppTab.chat, role: .search) {
-                    
+            }
+            .safeAreaInset(edge: .bottom) {
+                // Figma(235:4351)를 그대로 그린 커스텀 Liquid Glass 탭바입니다.
+                // safeAreaInset이라 스크롤 인셋과 터치 영역을 시스템이 보장합니다.
+                // 키보드가 뜨면 함께 숨습니다.
+                if !isKeyboardVisible {
+                    CustomTabBar(selectedTab: $selectedTab, onChatTap: openChatbot)
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
                 }
             }
 
@@ -95,13 +106,11 @@ struct ContentView: View {
         .onChange(of: viewModel.riskSnapshots) { _, snapshots in
             chatbotViewModel?.updateSnapshots(snapshots)
         }
-        .onChange(of: selectedTab) { _, newTab in
-            if newTab == .chat {
-                selectedTab = previousTab
-                openChatbot()
-            } else {
-                previousTab = newTab
-            }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = false }
         }
     }
 

@@ -5,51 +5,48 @@
 
 import SwiftUI
 
-/// 검색 리스트 한 행입니다. (Figma 111pt 흰 카드)
+/// 검색 리스트 한 행입니다. (Figma 235:5090 카드)
 struct ValleyListRow: View {
     let item: ValleyListItemDisplay
 
     var body: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: 16) {
             thumbnail
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(item.name)
-                    .font(.pretendard(.semiBold, size: 18))
-                    .kerning(-0.45)
-                    .foregroundStyle(.black)
-                    .lineLimit(1)
+                HStack(alignment: .center, spacing: 16) {
+                    Text(item.name)
+                        .font(.pretendard(.semiBold, size: 16))
+                        .kerning(-0.4)
+                        .foregroundStyle(.black)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+
+                    SafetyBadge(grade: item.riskGrade)
+                }
 
                 Text(item.address)
                     .font(.pretendard(.medium, size: 14))
                     .kerning(-0.35)
                     .foregroundStyle(Color.appGray500)
                     .lineLimit(1)
+                    .padding(.top, 4)
 
-                Spacer(minLength: 8)
-
+                // 태그가 없어도 한 줄 높이를 유지해 이름·주소 위치를 고정합니다.
                 HStack(spacing: 8) {
                     ForEach(item.facilityTags, id: \.self) { tag in
-                        Text(tag)
-                            .font(.pretendard(.semiBold, size: 12))
-                            .kerning(-0.3)
-                            .foregroundStyle(Color.appBlue)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 2)
-                            .background(Color.appBlue10, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        FacilityTag(text: tag)
                     }
                 }
+                .frame(height: 21, alignment: .leading)
+                .padding(.top, 12)
             }
-
-            Spacer(minLength: 8)
-
-            SafetyBadge(grade: item.riskGrade)
         }
-        .padding(.vertical, 15)
-        .padding(.leading, 13)
-        .padding(.trailing, 16)
-        .frame(height: 111)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 12)
     }
 
     private var thumbnail: some View {
@@ -66,8 +63,8 @@ struct ValleyListRow: View {
                 thumbnailPlaceholder
             }
         }
-        .frame(width: 83, height: 82)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(width: 81, height: 81)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var thumbnailPlaceholder: some View {
@@ -80,7 +77,7 @@ struct ValleyListRow: View {
     }
 }
 
-/// 양호/보통/위험 상태 캡슐 배지입니다.
+/// 양호/보통/위험 상태 배지입니다.
 struct SafetyBadge: View {
     let grade: RiskGrade
 
@@ -89,14 +86,14 @@ struct SafetyBadge: View {
             .font(.pretendard(.semiBold, size: 14))
             .kerning(-0.35)
             .foregroundStyle(.white)
+            .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .frame(width: 45)
-            .background(grade.badgeColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(grade.badgeColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
 #Preview {
-    VStack(spacing: 8) {
+    VStack(spacing: 12) {
         ForEach(SearchMockData.items.prefix(3)) { item in
             ValleyListRow(item: item)
         }

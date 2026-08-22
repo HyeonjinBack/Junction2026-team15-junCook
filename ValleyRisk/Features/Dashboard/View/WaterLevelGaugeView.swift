@@ -11,6 +11,9 @@ struct WaterLevelGaugeView: View {
     let fillRatio: CGFloat
     let deltaText: String
 
+    /// 등장 시 0에서 목표까지 차오르는 애니메이션에 씁니다.
+    @State private var animatedRatio: CGFloat = 0
+
     var body: some View {
         VStack(spacing: 4) {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -19,11 +22,21 @@ struct WaterLevelGaugeView: View {
                 .overlay(alignment: .bottom) {
                     Rectangle()
                         .fill(Color.appBlue)
-                        .frame(height: 117 * min(max(fillRatio, 0), 1))
+                        .frame(height: 117 * min(max(animatedRatio, 0), 1))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
 
             deltaBubble
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.2)) {
+                animatedRatio = fillRatio
+            }
+        }
+        .onChange(of: fillRatio) { _, newRatio in
+            withAnimation(.easeInOut(duration: 0.8)) {
+                animatedRatio = newRatio
+            }
         }
     }
 
@@ -38,8 +51,8 @@ struct WaterLevelGaugeView: View {
                 .font(.pretendard(.semiBold, size: 14))
                 .kerning(-0.35)
                 .foregroundStyle(Color.appBlue)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
                 .background(Color.appBlue10, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }

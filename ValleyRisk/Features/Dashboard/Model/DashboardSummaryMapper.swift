@@ -12,8 +12,30 @@ enum DashboardSummaryMapper {
     /// 추세 문구가 "유지되고"로 떨어지는 평균 변화량 허용 범위입니다. 단위는 m입니다.
     static let trendDeadband: Double = 0.005
 
-    /// 예측 모델 미정으로 문구는 목값을 유지합니다. (사용자 결정, 추후 교체)
-    static let placeholderPredictionText = "6시간 이내 수위 변화가 +0.50m로 예측돼요"
+    /// "수위 변화가 있는 편"으로 안내를 바꾸는 60분 변화량 기준입니다. 단위는 m입니다.
+    ///
+    /// 2026-08-23 실측 근거: 경북 15개 관측소의 오늘 60분 롤링 변화 182건 중
+    /// p90 = 0.05m (p50·p75는 관측 최소단위 0.01m). 0.05m는 노이즈(0.01)의 5배이고,
+    /// DHRI 보고서의 급상승 알림 기준(0.2m/30분)보다 한 단계 아래의 주의 환기 레벨입니다.
+    static let activeChangeThreshold: Double = 0.05
+
+    /// 강수 실황이 있을 때 카드 하단에 쓰는 안내 문구입니다.
+    static let rainNoticeText = "오늘 해당 지역은 비가 올 예정이에요. 수위가 급격히 높아질 수 있으니 주의하세요."
+    /// 맑고 수위 변화가 적을 때 문구입니다.
+    static let clearCalmNoticeText = "오늘 해당 지역은 맑을 예정이에요. 수위 변화는 비교적 적은 편이에요."
+    /// 맑지만 수위 변화가 기준 이상일 때 문구입니다.
+    static let clearActiveNoticeText = "오늘 해당 지역은 맑을 예정이에요. 수위 변화가 있는 편이니 주의하세요."
+
+    /// 강수 여부와 60분 수위 변화량으로 카드 안내 문구를 고릅니다.
+    static func noticeText(isPrecipitating: Bool, waterLevelChange: Double?) -> String {
+        if isPrecipitating {
+            return rainNoticeText
+        }
+        if abs(waterLevelChange ?? 0) >= activeChangeThreshold {
+            return clearActiveNoticeText
+        }
+        return clearCalmNoticeText
+    }
 
     /// 지역 요약을 만듭니다.
     ///
@@ -27,26 +49,30 @@ enum DashboardSummaryMapper {
     ) -> DashboardSummaryDisplay {
         let dailyChange = dailyWater?.change.average ?? water?.change.average
 
-        let highlight: (text: String, color: Color)
+        // 게이지는 추세를 상징적으로 보여줍니다: 낮아짐=바닥 24pt, 유지=절반, 높아짐=위 24pt만 남김.
+        let highlight: (text: String, trend: WaterTrendDirection)
+        let gaugeRatio: Double
         switch dailyChange {
         case .some(let change) where change > trendDeadband:
-            highlight = ("높아지고", .appRed)
+            highlight = ("높아지고", .rising)
+            gaugeRatio = (117 - 24) / 117
         case .some(let change) where change < -trendDeadband:
-            highlight = ("낮아지고", .appBlue)
+            highlight = ("낮아지고", .falling)
+            gaugeRatio = 24 / 117
         default:
-            highlight = ("유지되고", .appGray500)
+            highlight = ("유지되고", .steady)
+            gaugeRatio = 0.5
         }
 
-        let ratio = water?.attentionRatio.average ?? 0
         let trendSource = dailyWater ?? water
 
         return DashboardSummaryDisplay(
             dateText: DashboardFormatter.koreanDate(now),
-            headlinePrefix: "지금 경상북도\n계곡의 평균 수위는\n",
+            headlinePrefix: "경북 계곡의 평균 수위는\n",
             headlineHighlight: highlight.text,
-            headlineHighlightColor: highlight.color,
+            trend: highlight.trend,
             headlineSuffix: " 있어요",
-            gaugeFillRatio: CGFloat(min(max(ratio, 0), 1)),
+            gaugeFillRatio: CGFloat(gaugeRatio),
             levelDeltaText: DashboardFormatter.deltaText(dailyChange ?? 0),
             trendChips: [
                 TrendChipDisplay(label: "상승", count: trendSource?.risingCount ?? 0),
@@ -57,9 +83,10 @@ enum DashboardSummaryMapper {
         )
     }
 
-    /// 계곡 카드 목록을 만듭니다. DHRI 내림차순 정렬 후 상위 10곳만 남깁니다.
+    /// 계곡 카드 목록을 만듭니다.
     ///
-    /// 수위 관측소가 매칭되지 않은 계곡은 위험도를 계산할 수 없어 제외합니다.
+    /// 사용자 위치가 있으면 가까운 순, 없으면 DHRI 내림차순으로 상위 maximumCount곳을 남깁니다.
+    /// 수위 관측소가 매칭되지 않은 계곡은 상태를 계산할 수 없어 제외합니다.
     static func riskCards(
         valleys: [ValleyPoint],
         samples: [WeatherGridSample],
@@ -69,14 +96,15 @@ enum DashboardSummaryMapper {
         floodStatuses: [String: FloodForecastStatus]?,
         details: [String: DashboardValleyDetail],
         facilityTags: (GeoCoordinate) -> [String],
-        maximumCount: Int = 10
+        userLocation: GeoCoordinate? = nil,
+        maximumCount: Int = 3
     ) -> [RiskValleyCardDisplay] {
         let coordinateByValley = valleys.reduce(into: [String: GeoCoordinate]()) { $0[$1.name] = $1.coordinate }
         let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { $0[$1.valleyName] = $1 }
         let rainByValley = (rain?.matches ?? []).reduce(into: [String: ValleyRainfall]()) { $0[$1.valleyName] = $1 }
         let depthByValley = (depth?.matches ?? []).reduce(into: [String: ValleyWaterPlay]()) { $0[$1.valleyName] = $1 }
 
-        let scored: [(card: RiskValleyCardDisplay, dhri: Double, ratio: Double)] = samples.compactMap { sample in
+        let scored: [(card: RiskValleyCardDisplay, dhri: Double, ratio: Double, distance: Double)] = samples.compactMap { sample in
             guard let waterMatch = waterByValley[sample.valleyName] else { return nil }
 
             let rainMatch = rainByValley[sample.valleyName]
@@ -101,19 +129,42 @@ enum DashboardSummaryMapper {
                 address: detail?.address ?? "경상북도",
                 facilityTags: tags,
                 metrics: metrics(sample: sample, water: waterMatch, depth: depthMatch),
-                predictionText: placeholderPredictionText,
+                predictionText: noticeText(
+                    isPrecipitating: sample.precipitationType?.isPrecipitating ?? false,
+                    waterLevelChange: waterMatch.change
+                ),
                 imageURL: detail?.imageURL,
                 imageName: nil
             )
 
-            return (card, dhri, waterMatch.attentionRatio ?? 0)
+            let distance: Double
+            if let userLocation, let valleyCoordinate = coordinateByValley[sample.valleyName] {
+                distance = NearestStationFinder.distanceInKilometers(
+                    from: userLocation,
+                    to: valleyCoordinate
+                )
+            } else {
+                distance = .infinity
+            }
+
+            return (card, dhri, waterMatch.attentionRatio ?? 0, distance)
         }
 
-        return scored
-            .sorted {
+        let sorted: [(card: RiskValleyCardDisplay, dhri: Double, ratio: Double, distance: Double)]
+        if userLocation != nil {
+            // 내 위치 기준 가까운 순. 같은 거리면 더 위험한 곳을 먼저 보여줍니다.
+            sorted = scored.sorted {
+                if $0.distance != $1.distance { return $0.distance < $1.distance }
+                return $0.dhri > $1.dhri
+            }
+        } else {
+            sorted = scored.sorted {
                 if $0.dhri != $1.dhri { return $0.dhri > $1.dhri }
                 return $0.ratio > $1.ratio
             }
+        }
+
+        return sorted
             .prefix(maximumCount)
             .map(\.card)
     }
@@ -191,7 +242,8 @@ enum DashboardSummaryMapper {
         depth: RegionWaterPlaySummary?,
         floodStatuses: [String: FloodForecastStatus]?,
         details: [String: DashboardValleyDetail],
-        rescueBoxCoordinates: (GeoCoordinate) -> [GeoCoordinate]
+        rescueBoxCoordinates: (GeoCoordinate) -> [GeoCoordinate],
+        rescuerCoordinates: (GeoCoordinate) -> [GeoCoordinate] = { _ in [] }
     ) -> [String: ValleyDetailDisplay] {
         let sampleByValley = samples.reduce(into: [String: WeatherGridSample]()) { $0[$1.valleyName] = $1 }
         let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { $0[$1.valleyName] = $1 }
@@ -221,7 +273,7 @@ enum DashboardSummaryMapper {
                     depth: depthByValley[valley.name]
                 ),
                 rescueBoxCoordinates: rescueBoxCoordinates(valley.coordinate),
-                rescuerCoordinates: []
+                rescuerCoordinates: rescuerCoordinates(valley.coordinate)
             )
         }
     }
