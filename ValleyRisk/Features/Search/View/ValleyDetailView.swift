@@ -126,20 +126,24 @@ struct ValleyDetailView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+            // 이름은 말줄임 없이 전부 표시합니다. 배지는 HStack이 폭을 먼저 확보해
+            // 이름이 길어도 겹치지 않고, top 정렬로 첫 줄 옆에 고정됩니다.
+            HStack(alignment: .top, spacing: 8) {
                 Text(detail.name)
                     .font(.pretendard(.semiBold, size: 28))
                     .kerning(-0.7)
                     .foregroundStyle(.black)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 RiskBadge(text: detail.riskGrade.safetyLabel, color: detail.riskGrade.badgeColor)
+                    .padding(.top, 8)
             }
 
             Text(detail.address)
                 .font(.pretendard(.medium, size: 16))
                 .kerning(-0.4)
                 .foregroundStyle(Color.appGray500)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
