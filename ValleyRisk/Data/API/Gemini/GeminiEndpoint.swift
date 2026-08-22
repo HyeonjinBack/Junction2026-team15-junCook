@@ -35,9 +35,9 @@ nonisolated struct GeminiEndpoint: Requestable {
         self.headers = headers
     }
 
-    /// 수치가 아닌 질문 분류 전용 Interactions API 요청입니다.
-    static func interaction(
-        body: GeminiRiskQuestionMatchRequestDTO,
+    /// 라우팅과 근거 기반 답변이 공유하는 Interactions API 요청입니다.
+    static func interaction<Body: Encodable>(
+        body: Body,
         apiKey: String? = AppConfiguration.geminiAPIKey
     ) throws -> GeminiEndpoint {
         guard

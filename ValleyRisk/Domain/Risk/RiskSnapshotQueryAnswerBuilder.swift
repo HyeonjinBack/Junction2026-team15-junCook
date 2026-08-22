@@ -18,11 +18,11 @@ nonisolated struct RiskSnapshotQueryAnswerBuilder {
             if !result.contains(intent) { result.append(intent) }
         }
         guard !intents.isEmpty else {
-            return "\(snapshot.valley.name)의 요청한 정보는 RISK_SNAPSHOT에서 확인할 수 없습니다."
+            return "\(snapshot.valley.name)에서 어떤 안전 정보를 확인할지 다시 질문해 주세요."
         }
 
         let weatherIntents: Set<RiskQuestionIntent> = [
-            .temperature, .precipitationType, .rainfall, .windSpeed
+            .temperature, .precipitationType, .windSpeed
         ]
         var answers: [String] = []
 
@@ -30,9 +30,17 @@ nonisolated struct RiskSnapshotQueryAnswerBuilder {
         if !requestedWeather.isEmpty {
             answers.append(weatherAnswer(for: requestedWeather, snapshot: snapshot))
         }
+        if intents.contains(.rainfall) {
+            answers.append(rainfallAnswer(snapshot))
+        }
+
+        if intents.contains(.visitorSuitability) {
+            answers.append(visitorSuitabilityAnswer(snapshot))
+            return answers.filter { !$0.isEmpty }.joined(separator: " ")
+        }
 
         answers.append(contentsOf: intents
-            .filter { !weatherIntents.contains($0) }
+            .filter { !weatherIntents.contains($0) && $0 != .rainfall }
             .map { answer(for: $0, snapshot: snapshot) })
 
         return answers.filter { !$0.isEmpty }.joined(separator: " ")
@@ -62,10 +70,11 @@ private extension RiskSnapshotQueryAnswerBuilder {
                 let depth = value.depthMeters,
                 let measuredAt = value.measuredAt
             else {
-                return unavailable("실제 수심", snapshot.valley.name, value.availability)
+                return unavailable("현장 실제 수심", snapshot.valley.name, value.availability)
+                    + waterPlayReferenceSentence(snapshot)
                     + " 관측소 수위나 계곡 추정 수위를 실제 수심으로 대신 안내하지 않습니다."
             }
-            return "\(snapshot.valley.name)의 실제 수심은 \(format(depth))m입니다. 측정 기준 시각은 \(measuredAt)이며, 출처는 \(value.source ?? "RISK_SNAPSHOT")입니다."
+            return "\(snapshot.valley.name)의 실제 수심은 \(format(depth))m입니다. 측정 기준 시각은 \(measuredAt)입니다.\(sourceSentence(value.source))"
 
         case .actualDepthRange:
             guard
@@ -76,9 +85,11 @@ private extension RiskSnapshotQueryAnswerBuilder {
                 let startedAt = value.periodStartedAt,
                 let endedAt = value.periodEndedAt
             else {
-                return "\(snapshot.valley.name)의 실제 수심 범위는 RISK_SNAPSHOT에서 확인할 수 없습니다. 관측소 수위와 예측 수위를 실제 수심으로 바꾸지 않습니다."
+                return "현재 \(snapshot.valley.name)의 최저·최고 현장 실측 수심 범위를 확인할 수 없습니다."
+                    + waterPlayReferenceSentence(snapshot)
+                    + " 등록 평균 수심을 최저 수심으로 바꾸거나 관측소 수위와 예측 수위를 실제 수심으로 바꾸지 않습니다."
             }
-            return "\(snapshot.valley.name)의 실제 수심 범위는 \(format(minimum))m부터 \(format(maximum))m까지입니다. 집계 기간은 \(startedAt)부터 \(endedAt)까지이며, 출처는 \(value.source ?? "RISK_SNAPSHOT")입니다."
+            return "\(snapshot.valley.name)의 실제 수심 범위는 \(format(minimum))m부터 \(format(maximum))m까지입니다. 집계 기간은 \(startedAt)부터 \(endedAt)까지입니다.\(sourceSentence(value.source))"
 
         case .stationWaterLevel:
             let value = snapshot.water.stationObservation
@@ -117,6 +128,9 @@ private extension RiskSnapshotQueryAnswerBuilder {
             }.joined(separator: ", ")
             return "\(snapshot.valley.name)의 예측 수위는 \(values)입니다. 예측 계산 기준 시각은 \(calculatedAt)이며 실제 수심과 다른 값입니다."
 
+        case .visitorSuitability:
+            return visitorSuitabilityAnswer(snapshot)
+
         case .riskAssessment:
             let value = snapshot.riskAssessment
             guard
@@ -141,11 +155,36 @@ private extension RiskSnapshotQueryAnswerBuilder {
             else {
                 return unavailable("권장 행동", snapshot.valley.name, value.availability)
             }
-            return "\(snapshot.valley.name)의 권장 행동은 \(value.recommendedActions.joined(separator: " "))입니다. 위험 평가 기준 시각은 \(assessedAt)이며 안내를 임의로 완화하지 않습니다."
+            return "\(snapshot.valley.name)의 권장 행동은 다음과 같습니다. \(value.recommendedActions.joined(separator: " ")) 위험 평가 기준 시각은 \(assessedAt)이며 안내를 임의로 완화하지 않습니다."
 
-        case .temperature, .precipitationType, .rainfall, .windSpeed:
+        case .rainfall:
+            return rainfallAnswer(snapshot)
+
+        case .temperature, .precipitationType, .windSpeed:
             return weatherAnswer(for: [intent], snapshot: snapshot)
         }
+    }
+
+    nonisolated static func rainfallAnswer(_ snapshot: RiskSnapshot) -> String {
+        let rain = snapshot.rainfallObservation
+        guard
+            rain.availability == .available,
+            let observedAt = rain.observedAt,
+            let accumulated = rain.accumulatedSixtyMinuteMillimeters
+        else {
+            return unavailable("60분 누적 강수량", snapshot.valley.name, rain.availability)
+                + " 미관측을 0mm로 바꾸지 않습니다."
+        }
+
+        var facts = ["60분 누적 \(format(accumulated))mm"]
+        if let latest = rain.latestTenMinuteMillimeters {
+            facts.append("최근 10분 \(format(latest))mm")
+        }
+        let station = rain.stationName ?? "우량관측소"
+        let distance = rain.matchDistanceKilometers.map {
+            " 계곡과의 거리는 \(format($0))km입니다."
+        } ?? ""
+        return "\(snapshot.valley.name) 인근 \(station)의 강수량은 \(facts.joined(separator: ", "))입니다. 관측 기준 시각은 \(observedAt)이며 출처는 \(rain.source)입니다.\(distance)"
     }
 
     nonisolated static func weatherAnswer(
@@ -168,8 +207,6 @@ private extension RiskSnapshotQueryAnswerBuilder {
                 fact = weather.temperatureCelsius.map { "기온 \(format($0))℃" }
             case .precipitationType:
                 fact = weather.precipitationType.map { "강수형태 \($0)" }
-            case .rainfall:
-                fact = weather.oneHourRainfallMillimeters.map { "1시간 강수량 \(format($0))mm" }
             case .windSpeed:
                 fact = weather.windSpeedMetersPerSecond.map { "풍속 \(format($0))m/s" }
             default:
@@ -189,8 +226,58 @@ private extension RiskSnapshotQueryAnswerBuilder {
             sentences.append("관측 기준 시각은 \(observedAt)이며, 출처는 \(weather.source)입니다.")
         }
         if !missing.isEmpty {
-            sentences.append("\(missing.joined(separator: "·"))은 RISK_SNAPSHOT에서 확인할 수 없습니다.")
+            sentences.append("현재 \(snapshot.valley.name)의 \(missing.joined(separator: "·")) 정보를 확인할 수 없습니다.")
         }
+        return sentences.joined(separator: " ")
+    }
+
+    nonisolated static func visitorSuitabilityAnswer(_ snapshot: RiskSnapshot) -> String {
+        let name = snapshot.valley.name
+        let depth = snapshot.water.actualDepth
+        let risk = snapshot.riskAssessment
+        var sentences: [String] = []
+        var missing: [String] = []
+
+        if depth.availability == .available,
+           let meters = depth.depthMeters,
+           let measuredAt = depth.measuredAt {
+            sentences.append(
+                "\(name)의 실제 수심은 \(format(meters))m이며 측정 기준 시각은 \(measuredAt)입니다.\(sourceSentence(depth.source))"
+            )
+        } else {
+            missing.append("실제 수심")
+            let reference = waterPlayReferenceSentence(snapshot)
+                .trimmingCharacters(in: .whitespaces)
+            if !reference.isEmpty {
+                sentences.append(reference)
+            }
+        }
+
+        if risk.availability == .available,
+           let grade = risk.grade,
+           let assessedAt = risk.assessedAt {
+            let reasons = risk.reasons.isEmpty
+                ? ""
+                : " 판단 근거는 \(risk.reasons.joined(separator: ", "))입니다."
+            sentences.append(
+                "\(name)의 위험등급은 \(grade)이며 평가 기준 시각은 \(assessedAt)입니다.\(reasons)"
+            )
+
+            if !risk.recommendedActions.isEmpty {
+                sentences.append("권장 행동은 다음과 같습니다. \(risk.recommendedActions.joined(separator: " "))")
+            }
+        } else {
+            missing.append("위험등급")
+        }
+
+        if missing.isEmpty {
+            sentences.append("이 정보에는 연령별 이용 기준이 없어 어린이에게 적합하다고 단정할 수 없습니다.")
+        } else {
+            sentences.append(
+                "현재 \(name)의 \(missing.joined(separator: "·")) 정보를 확인할 수 없어 어린이 이용 적합성을 판단할 수 없습니다. 따라서 물에 들어가도 된다고 안내할 수 없습니다."
+            )
+        }
+
         return sentences.joined(separator: " ")
     }
 
@@ -198,7 +285,7 @@ private extension RiskSnapshotQueryAnswerBuilder {
         switch intent {
         case .temperature: return "기온"
         case .precipitationType: return "강수형태"
-        case .rainfall: return "1시간 강수량"
+        case .rainfall: return "60분 누적 강수량"
         case .windSpeed: return "풍속"
         default: return "기상 정보"
         }
@@ -213,11 +300,36 @@ private extension RiskSnapshotQueryAnswerBuilder {
         case .stale:
             return "\(name)의 \(label)은 오래된 데이터이므로 현재 값으로 안내할 수 없습니다."
         case .available, .unavailable:
-            return "\(name)의 \(label)은 RISK_SNAPSHOT에서 확인할 수 없습니다."
+            return "현재 \(name)의 \(label) 정보를 확인할 수 없습니다."
         }
+    }
+
+    nonisolated static func sourceSentence(_ source: String?) -> String {
+        guard let source, !source.isEmpty else { return "" }
+        return " 출처는 \(source)입니다."
     }
 
     nonisolated static func format(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    nonisolated static func waterPlayReferenceSentence(_ snapshot: RiskSnapshot) -> String {
+        let reference = snapshot.water.waterPlayReference
+        guard reference.availability == .available else { return "" }
+
+        var values: [String] = []
+        if let average = reference.averageDepthMeters {
+            values.append("등록 평균 수심 \(format(average))m")
+        }
+        if let maximum = reference.maximumDepthMeters {
+            values.append("등록 최대 수심 \(format(maximum))m")
+        }
+        guard !values.isEmpty else { return "" }
+
+        let area = reference.areaName ?? "인근 물놀이관리지역"
+        let distance = reference.matchDistanceKilometers.map {
+            ", 계곡에서 약 \(format($0))km 거리"
+        } ?? ""
+        return " 다만 \(area)\(distance)의 \(values.joined(separator: ", ")) 참고값이 있습니다. 이는 생활안전지도 등록 자료이며 현재 현장 수심이 아닙니다."
     }
 }

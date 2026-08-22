@@ -46,6 +46,21 @@ final class RiskQuestionResolverTests: XCTestCase {
         XCTAssertEqual(match.intents, [.riskAssessment])
     }
 
+    func testChildEntryQuestionMatchesVisitorSuitabilityIntent() {
+        let selected = snapshot(name: "빙계계곡", id: "binggye")
+        let result = RiskQuestionResolver.resolve(
+            question: "빙계계곡이 8세 이하의 어린이가 들어갈 만한가?",
+            snapshots: [selected],
+            selectedSnapshot: selected
+        )
+
+        guard case .matched(let match) = result else {
+            return XCTFail("어린이 입수 질문은 이용 적합성 의도로 연결되어야 합니다.")
+        }
+        XCTAssertEqual(match.valleyID, selected.valley.id)
+        XCTAssertEqual(match.intents, [.visitorSuitability])
+    }
+
     func testPreviousIntentResolvesReferenceQuestion() {
         let selected = snapshot(name: "고선계곡", id: "go-seon")
         let result = RiskQuestionResolver.resolve(
@@ -59,7 +74,7 @@ final class RiskQuestionResolverTests: XCTestCase {
         XCTAssertEqual(match.intents, [.actualDepth])
     }
 
-    func testOtherValleyNameWinsOverSelectedSnapshot() {
+    func testOtherValleyNameIsRejectedWhenValleyContextIsSelected() {
         let selected = snapshot(name: "고선계곡", id: "go-seon")
         let other = snapshot(name: "문경계곡", id: "mungyeong")
         let result = RiskQuestionResolver.resolve(
@@ -68,9 +83,10 @@ final class RiskQuestionResolverTests: XCTestCase {
             selectedSnapshot: selected
         )
 
-        guard case .matched(let match) = result else { return XCTFail("명시한 다른 계곡을 매칭해야 합니다.") }
-        XCTAssertEqual(match.valleyID, "mungyeong")
-        XCTAssertEqual(match.intents, [.stationWaterLevel])
+        guard case .outsideSelectedValley(let referencedValleyID) = result else {
+            return XCTFail("선택한 계곡과 다른 계곡은 현재 문맥에서 차단해야 합니다.")
+        }
+        XCTAssertEqual(referencedValleyID, "mungyeong")
     }
 
     func testAmbiguousQuestionWithoutValleyNeedsGemini() {
@@ -112,7 +128,7 @@ final class RiskQuestionResolverTests: XCTestCase {
         XCTAssertEqual(recognizedIntents, [.actualDepth])
     }
 
-    func testUnmatchedExplicitValleyNameDoesNotFallBackToSelectedValley() {
+    func testUnmatchedExplicitValleyNameIsRejectedInSelectedContext() {
         let selected = snapshot(name: "고선계곡", id: "go-seon")
         let other = snapshot(name: "문경계곡", id: "mungyeong")
         let result = RiskQuestionResolver.resolve(
@@ -121,11 +137,10 @@ final class RiskQuestionResolverTests: XCTestCase {
             selectedSnapshot: selected
         )
 
-        guard case .needsGemini(let preferredValleyID, let recognizedIntents) = result else {
-            return XCTFail("확정하지 못한 다른 계곡명을 현재 선택 계곡으로 바꾸면 안 됩니다.")
+        guard case .outsideSelectedValley(let referencedValleyID) = result else {
+            return XCTFail("확정하지 못한 다른 계곡명도 선택 문맥에 귀속하면 안 됩니다.")
         }
-        XCTAssertNil(preferredValleyID, "Gemini가 전체 계곡 후보에서 오타를 교정해야 합니다.")
-        XCTAssertEqual(recognizedIntents, [.temperature])
+        XCTAssertNil(referencedValleyID)
     }
 
     func testConnectorlessCompositeTypoNeedsGemini() {
@@ -155,10 +170,10 @@ final class RiskQuestionResolverTests: XCTestCase {
             selectedSnapshot: selected
         )
 
-        guard case .needsGemini(let preferredValleyID, _) = result else {
+        guard case .outsideSelectedValley(let referencedValleyID) = result else {
             return XCTFail("계곡 접미사까지 틀려도 현재 선택 계곡으로 바꾸면 안 됩니다.")
         }
-        XCTAssertNil(preferredValleyID)
+        XCTAssertNil(referencedValleyID)
     }
 
     func testValleyEstimatedWaterLevelTermUsesSelectedValleyWithoutGemini() {

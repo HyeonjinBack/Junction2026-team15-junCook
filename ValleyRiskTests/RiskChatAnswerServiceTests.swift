@@ -10,200 +10,194 @@ import XCTest
 
 @MainActor
 final class RiskChatAnswerServiceTests: XCTestCase {
-    func testLocalCompositeMatchUsesNoGeminiTokens() async throws {
-        let snapshot = makeSnapshot()
-        var geminiRequestCount = 0
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in
-            geminiRequestCount += 1
-            return try self.response(
-                output: """
-                {"matched_valley_id":"valley-1","intents":["temperature"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
-                """
-            )
-        }
-        let service = RiskChatAnswerService(matcher: matcher)
-
-        let answer = try await service.answer(
-            question: "고선계곡의 수심하고 기온 알려줘",
-            snapshots: [snapshot],
-            selectedSnapshot: snapshot,
-            previousIntents: []
-        )
-
-        XCTAssertEqual(geminiRequestCount, 0)
-        XCTAssertEqual(answer.matchSource, .local)
-        XCTAssertEqual(Set(answer.intents), Set([.actualDepth, .temperature]))
-        XCTAssertTrue(answer.text.contains("실제 수심은 0.85m"))
-        XCTAssertTrue(answer.text.contains("기온 22℃"))
-    }
-
-    func testTypoFallbackUsesGeminiOnlyForIntentMatching() async throws {
+    func testSelectedValleyQuestionSendsStructuredMetadataAndSystemInstruction() async throws {
         let snapshot = makeSnapshot()
         var capturedRequest: URLRequest?
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { request in
+        let chatService = GeminiChatService(apiKey: "test-key") { request in
             capturedRequest = request
-            return try self.response(
-                output: """
-                {"matched_valley_id":"valley-1","intents":["temperature"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
-                """
-            )
+            return try self.response(output: "고선계곡의 기온은 22℃입니다.")
         }
-        let service = RiskChatAnswerService(matcher: matcher)
+        let service = RiskChatAnswerService(chatService: chatService)
 
         let answer = try await service.answer(
-            question: "기옹 알려줘",
+            question: "기온 알려줘",
             snapshots: [snapshot],
             selectedSnapshot: snapshot,
-            previousIntents: []
+            previousIntents: [.precipitationType]
         )
 
-        XCTAssertEqual(answer.matchSource, .gemini)
+        XCTAssertEqual(answer.text, "고선계곡의 기온은 22℃입니다.")
+        XCTAssertEqual(answer.valleyID, snapshot.valley.id)
+        XCTAssertEqual(answer.snapshotID, snapshot.snapshotID)
         XCTAssertEqual(answer.intents, [.temperature])
-        XCTAssertEqual(answer.text, "고선계곡의 기온 22℃입니다. 관측 기준 시각은 2026-08-22T09:10:00+09:00이며, 출처는 기상청입니다.")
+        XCTAssertEqual(answer.matchSource, .gemini)
 
-        let body = try XCTUnwrap(capturedRequest?.httpBody)
-        let requestJSON = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: body) as? [String: Any]
-        )
+        let request = try XCTUnwrap(capturedRequest)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "test-key")
+        let requestJSON = try requestJSON(from: request)
+        XCTAssertEqual(requestJSON["model"] as? String, "gemini-3.6-flash")
+        XCTAssertEqual(requestJSON["store"] as? Bool, false)
+
+        let instruction = try XCTUnwrap(requestJSON["system_instruction"] as? String)
+        XCTAssertTrue(instruction.contains("관측소 기준 수위이며 계곡의 실제 수심이 아니다"))
+        XCTAssertTrue(instruction.contains("오래된 정보라 현재 상태를 확인할 수 없다고"))
+        XCTAssertTrue(instruction.contains("안전 여부"))
+
         let input = try XCTUnwrap(requestJSON["input"] as? String)
-        XCTAssertFalse(input.contains("0.85"), "Gemini에 실제 수심 값을 보내면 안 됩니다.")
-        XCTAssertFalse(input.contains("22"), "Gemini에 기온 값을 보내면 안 됩니다.")
-        XCTAssertFalse(input.contains("risk_snapshot"))
-
-        let matchingInput = try JSONDecoder().decode(
-            GeminiRiskQuestionMatchInputDTO.self,
-            from: Data(input.utf8)
+        let inputJSON = try inputJSON(from: input)
+        XCTAssertEqual(inputJSON["user_question"] as? String, "기온 알려줘")
+        XCTAssertEqual(inputJSON["previous_intents"] as? [String], ["precipitationType"])
+        let riskSnapshot = try XCTUnwrap(
+            inputJSON["selected_risk_snapshot"] as? [String: Any]
         )
-        XCTAssertEqual(matchingInput.selectedValley?.id, snapshot.valley.id)
-        XCTAssertEqual(matchingInput.valleyCandidates, [
-            GeminiRiskValleyCandidateDTO(id: snapshot.valley.id, name: snapshot.valley.name)
-        ], "선택 계곡이 확정되면 Gemini 후보를 한 개로 제한해야 합니다.")
+        XCTAssertEqual(riskSnapshot["snapshot_id"] as? String, snapshot.snapshotID)
+        let valley = try XCTUnwrap(riskSnapshot["valley"] as? [String: Any])
+        XCTAssertEqual(valley["id"] as? String, snapshot.valley.id)
+        XCTAssertEqual(valley["name"] as? String, snapshot.valley.name)
+        XCTAssertNil(inputJSON["available_valleys"])
+
+        let generationConfig = try XCTUnwrap(
+            requestJSON["generation_config"] as? [String: Any]
+        )
+        XCTAssertEqual(generationConfig["thinking_level"] as? String, "low")
+        XCTAssertEqual(generationConfig["max_output_tokens"] as? Int, 1_024)
+        XCTAssertEqual(generationConfig["temperature"] as? Double, 0.2)
     }
 
-    func testGeminiClarificationNeverBecomesSafetyAnswer() async throws {
-        let snapshot = makeSnapshot()
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in
-            try self.response(
-                output: """
-                {"matched_valley_id":null,"intents":[],"confidence":"low","needs_clarification":true,"clarification_reason":"모호한 질문"}
-                """
-            )
+    func testUnselectedNamedValleyUsesThatValleyMetadataInsteadOfFirstSnapshot() async throws {
+        let first = makeSnapshot(
+            snapshotID: "snapshot-1",
+            valleyID: "valley-1",
+            valleyName: "고선계곡",
+            temperature: 11
+        )
+        let named = makeSnapshot(
+            snapshotID: "snapshot-2",
+            valleyID: "valley-2",
+            valleyName: "문경계곡",
+            temperature: 27
+        )
+        var capturedRequest: URLRequest?
+        let chatService = GeminiChatService(apiKey: "test-key") { request in
+            capturedRequest = request
+            return try self.response(output: "문경계곡의 기온은 27℃입니다.")
         }
-        let service = RiskChatAnswerService(matcher: matcher)
+        let service = RiskChatAnswerService(chatService: chatService)
 
         let answer = try await service.answer(
-            question: "그거 어때?",
-            snapshots: [snapshot],
-            selectedSnapshot: snapshot,
+            question: "문경계곡 기온 알려줘",
+            snapshots: [first, named],
+            selectedSnapshot: nil,
             previousIntents: []
         )
 
-        XCTAssertTrue(answer.needsClarification)
-        XCTAssertEqual(answer.matchSource, .gemini)
-        XCTAssertFalse(answer.text.contains("모호한 질문"), "Gemini가 만든 문장을 그대로 표시하면 안 됩니다.")
-        XCTAssertTrue(answer.text.contains("실제 수심, 관측소 수위, 계곡 추정 수위, 예측 수위"))
+        XCTAssertEqual(answer.valleyID, named.valley.id)
+        XCTAssertEqual(answer.snapshotID, named.snapshotID)
+        let request = try XCTUnwrap(capturedRequest)
+        let input = try XCTUnwrap(try requestJSON(from: request)["input"] as? String)
+        let inputJSON = try inputJSON(from: input)
+        let riskSnapshot = try XCTUnwrap(
+            inputJSON["selected_risk_snapshot"] as? [String: Any]
+        )
+        let valley = try XCTUnwrap(riskSnapshot["valley"] as? [String: Any])
+        let weather = try XCTUnwrap(
+            riskSnapshot["weather_observation"] as? [String: Any]
+        )
+        XCTAssertEqual(valley["name"] as? String, "문경계곡")
+        XCTAssertEqual(weather["temperature_celsius"] as? Double, 27)
+        XCTAssertNotEqual(riskSnapshot["snapshot_id"] as? String, first.snapshotID)
     }
 
-    func testPartiallyRecognizedCompositeTyposUseGeminiWithoutDroppingIntent() async throws {
+    func testUnselectedQuestionWithoutValleyAsksForValleyWithoutCallingGemini() async throws {
         let snapshot = makeSnapshot()
         var requestCount = 0
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in
+        let chatService = GeminiChatService(apiKey: "test-key") { _ in
             requestCount += 1
-            return try self.response(
-                output: """
-                {"matched_valley_id":"valley-1","intents":["temperature"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
-                """
-            )
+            return try self.response(output: "호출되면 안 됩니다.")
         }
-        let service = RiskChatAnswerService(matcher: matcher)
-
-        for question in ["수심이랑 기옹 알려줘", "수심, 기옹", "수심 기옹", "수심도 기옹도"] {
-            let answer = try await service.answer(
-                question: question,
-                snapshots: [snapshot],
-                selectedSnapshot: snapshot,
-                previousIntents: []
-            )
-
-            XCTAssertEqual(answer.matchSource, .gemini)
-            XCTAssertEqual(Set(answer.intents), Set([.actualDepth, .temperature]))
-            XCTAssertTrue(answer.text.contains("실제 수심은 0.85m"))
-            XCTAssertTrue(answer.text.contains("기온 22℃"))
-        }
-        XCTAssertEqual(requestCount, 4)
-    }
-
-    func testBareWaterLevelIsClarifiedLocallyWithoutGeminiCall() async throws {
-        let snapshot = makeSnapshot()
-        var requestCount = 0
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in
-            requestCount += 1
-            return try self.response(
-                output: """
-                {"matched_valley_id":"valley-1","intents":["stationWaterLevel"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
-                """
-            )
-        }
-        let service = RiskChatAnswerService(matcher: matcher)
+        let service = RiskChatAnswerService(chatService: chatService)
 
         let answer = try await service.answer(
-            question: "수위 알려줘",
+            question: "오늘 날씨 알려줘",
             snapshots: [snapshot],
-            selectedSnapshot: snapshot,
+            selectedSnapshot: nil,
             previousIntents: []
         )
 
         XCTAssertEqual(requestCount, 0)
         XCTAssertEqual(answer.matchSource, .local)
         XCTAssertTrue(answer.needsClarification)
-        XCTAssertTrue(answer.text.contains("관측소 수위"))
-        XCTAssertTrue(answer.text.contains("계곡 추정 수위"))
-        XCTAssertTrue(answer.text.contains("예측 수위"))
-        XCTAssertFalse(answer.text.contains("1.8m"))
+        XCTAssertTrue(answer.text.contains("계곡을 선택"))
     }
 
-    func testUnresolvedOtherValleyTypoSendsAllCandidatesToGemini() async throws {
+    func testSelectedContextRejectsAnotherValleyWithoutSendingWrongMetadata() async throws {
         let selected = makeSnapshot()
         let other = makeSnapshot(
             snapshotID: "snapshot-2",
             valleyID: "valley-2",
-            valleyName: "문경계곡"
+            valleyName: "문경계곡",
+            temperature: 27
         )
-        var capturedRequest: URLRequest?
-        let matcher = GeminiRiskQuestionMatchingService(apiKey: "test-key") { request in
-            capturedRequest = request
-            return try self.response(
-                output: """
-                {"matched_valley_id":"valley-2","intents":["temperature"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
-                """
-            )
+        var requestCount = 0
+        let chatService = GeminiChatService(apiKey: "test-key") { _ in
+            requestCount += 1
+            return try self.response(output: "호출되면 안 됩니다.")
         }
-        let service = RiskChatAnswerService(matcher: matcher)
+        let service = RiskChatAnswerService(chatService: chatService)
 
         let answer = try await service.answer(
-            question: "뭉개계곡의 기온 알려줘",
+            question: "문경계곡 기온 알려줘",
             snapshots: [selected, other],
             selectedSnapshot: selected,
             previousIntents: []
         )
 
-        XCTAssertEqual(answer.valleyID, other.valley.id)
-        XCTAssertTrue(answer.text.contains("문경계곡의 기온"))
+        XCTAssertEqual(requestCount, 0)
+        XCTAssertEqual(answer.valleyID, selected.valley.id)
+        XCTAssertEqual(answer.matchSource, .local)
+        XCTAssertTrue(answer.needsClarification)
+        XCTAssertTrue(answer.text.contains("문경계곡 정보를 보려면"))
+    }
 
-        let body = try XCTUnwrap(capturedRequest?.httpBody)
-        let requestJSON = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: body) as? [String: Any]
-        )
-        let input = try XCTUnwrap(requestJSON["input"] as? String)
-        let matchingInput = try JSONDecoder().decode(
-            GeminiRiskQuestionMatchInputDTO.self,
-            from: Data(input.utf8)
-        )
-        XCTAssertEqual(Set(matchingInput.valleyCandidates.map(\.id)), Set(["valley-1", "valley-2"]))
+    func testNoSnapshotsThrowsBeforeCallingGemini() async throws {
+        var requestCount = 0
+        let chatService = GeminiChatService(apiKey: "test-key") { _ in
+            requestCount += 1
+            return try self.response(output: "호출되면 안 됩니다.")
+        }
+        let service = RiskChatAnswerService(chatService: chatService)
+
+        do {
+            _ = try await service.answer(
+                question: "기온 알려줘",
+                snapshots: [],
+                selectedSnapshot: nil,
+                previousIntents: []
+            )
+            XCTFail("Expected noSnapshots")
+        } catch let error as RiskChatAnswerError {
+            guard case .noSnapshots = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertEqual(requestCount, 0)
     }
 }
 
 private extension RiskChatAnswerServiceTests {
+    func requestJSON(from request: URLRequest) throws -> [String: Any] {
+        let body = try XCTUnwrap(request.httpBody)
+        return try XCTUnwrap(
+            JSONSerialization.jsonObject(with: body) as? [String: Any]
+        )
+    }
+
+    func inputJSON(from input: String) throws -> [String: Any] {
+        try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any]
+        )
+    }
+
     func response(output: String) throws -> GeminiInteractionResponseDTO {
         let escapedOutput = try JSONEncoder().encode(output)
         let escaped = try XCTUnwrap(String(data: escapedOutput, encoding: .utf8))
@@ -225,7 +219,8 @@ private extension RiskChatAnswerServiceTests {
     func makeSnapshot(
         snapshotID: String = "snapshot-1",
         valleyID: String = "valley-1",
-        valleyName: String = "고선계곡"
+        valleyName: String = "고선계곡",
+        temperature: Double = 22
     ) -> RiskSnapshot {
         RiskSnapshot(
             snapshotID: snapshotID,
@@ -242,7 +237,7 @@ private extension RiskChatAnswerServiceTests {
                 observedAt: "2026-08-22T09:10:00+09:00",
                 precipitationType: "비",
                 oneHourRainfallMillimeters: 3.5,
-                temperatureCelsius: 22,
+                temperatureCelsius: temperature,
                 windSpeedMetersPerSecond: 4
             ),
             water: .init(
@@ -267,11 +262,24 @@ private extension RiskChatAnswerServiceTests {
                     measuredAt: "2026-08-22T09:00:00+09:00",
                     depthMeters: 0.85
                 ),
+                actualDepthRange: .init(
+                    availability: .available,
+                    source: "현장 집계",
+                    periodStartedAt: "2026-08-01T00:00:00+09:00",
+                    periodEndedAt: "2026-08-22T09:00:00+09:00",
+                    minimumDepthMeters: 0.4,
+                    maximumDepthMeters: 1.2
+                ),
                 predictions: .init(
                     availability: .available,
                     calculatedAt: "2026-08-22T09:30:00+09:00",
                     methodVersion: "v1",
-                    values: []
+                    values: [
+                        .init(
+                            forecastAt: "2026-08-22T10:00:00+09:00",
+                            waterLevelMeters: 2.2
+                        )
+                    ]
                 )
             ),
             riskAssessment: .init(

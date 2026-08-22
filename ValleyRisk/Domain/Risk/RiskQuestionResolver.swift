@@ -17,6 +17,7 @@ nonisolated enum RiskQuestionIntent: String, Codable, CaseIterable, Sendable {
     case stationWaterLevel
     case valleyEstimatedWaterLevel
     case waterLevelPredictions
+    case visitorSuitability
     case riskAssessment
     case recommendedActions
 }
@@ -34,6 +35,8 @@ nonisolated enum RiskQuestionClarificationKind: Equatable, Sendable {
 
 nonisolated enum RiskQuestionResolution: Equatable, Sendable {
     case matched(RiskQuestionMatch)
+    /// 사용자가 계곡을 직접 고른 뒤 다른 계곡을 명시한 경우입니다.
+    case outsideSelectedValley(referencedValleyID: String?)
     case needsClarification(
         preferredValleyID: String?,
         kind: RiskQuestionClarificationKind
@@ -78,14 +81,14 @@ nonisolated struct RiskQuestionResolver: Sendable {
                 snapshotAndConfidence = (selectedMatch.0, selectedMatch.1)
             } else if longestMatches.count == 1, let exact = longestMatches.first {
                 snapshotAndConfidence = (exact.0, exact.1)
+            } else if selectedSnapshot != nil {
+                return .outsideSelectedValley(referencedValleyID: nil)
             } else {
                 return .needsClarification(
                     preferredValleyID: nil,
                     kind: .valleySelection
                 )
             }
-        } else if let fuzzy = fuzzySnapshot(in: snapshots, question: normalizedQuestion) {
-            snapshotAndConfidence = fuzzy
         } else if let selectedSnapshot,
                   snapshots.contains(where: { $0.snapshotID == selectedSnapshot.snapshotID }) {
             let usesPreviousReference = previousIntents.isEmpty == false
@@ -97,10 +100,7 @@ nonisolated struct RiskQuestionResolver: Sendable {
                 )
             }
             if containsUnmatchedValleyReference(normalizedQuestion) {
-                return .needsGemini(
-                    preferredValleyID: nil,
-                    recognizedIntents: intents
-                )
+                return .outsideSelectedValley(referencedValleyID: nil)
             }
             if usesPreviousReference || !intents.isEmpty {
                 snapshotAndConfidence = (selectedSnapshot, 0.9)
@@ -110,6 +110,8 @@ nonisolated struct RiskQuestionResolver: Sendable {
                     recognizedIntents: []
                 )
             }
+        } else if let fuzzy = fuzzySnapshot(in: snapshots, question: normalizedQuestion) {
+            snapshotAndConfidence = fuzzy
         } else {
             if hasUnqualifiedWaterLevel {
                 return .needsClarification(
@@ -120,6 +122,14 @@ nonisolated struct RiskQuestionResolver: Sendable {
             return .needsGemini(
                 preferredValleyID: nil,
                 recognizedIntents: intents
+            )
+        }
+
+        if let selectedSnapshot,
+           let referencedSnapshot = snapshotAndConfidence?.0,
+           referencedSnapshot.valley.id != selectedSnapshot.valley.id {
+            return .outsideSelectedValley(
+                referencedValleyID: referencedSnapshot.valley.id
             )
         }
 
@@ -177,8 +187,7 @@ private extension RiskQuestionResolver {
         ].contains { question.contains($0) }
     }
 
-    /// `그 계곡` 같은 문맥 지시는 제외하고, 이름을 확정하지 못한 명시적 계곡 표현은
-    /// 현재 선택 계곡으로 귀속하지 않습니다. Gemini가 전체 후보에서 다시 매칭합니다.
+    /// 이름을 확정하지 못했더라도 명시적인 계곡 표현을 현재 선택 계곡으로 귀속하지 않습니다.
     nonisolated static func containsUnmatchedValleyReference(_ question: String) -> Bool {
         var remaining = question
         for domainTerm in [
@@ -242,6 +251,7 @@ private extension RiskQuestionResolver {
             (.stationWaterLevel, ["관측소수위", "관측수위", "수위관측"]),
             (.valleyEstimatedWaterLevel, ["계곡추정수위", "계곡수위추정", "추정수위", "수위추정"]),
             (.waterLevelPredictions, ["예측수위", "미래수위", "수위예측", "수위전망"]),
+            (.visitorSuitability, ["어린이입수", "어린이물놀이", "아이입수", "아이물놀이", "이용적합"]),
             (.riskAssessment, ["위험등급", "위험도", "안전등급"]),
             (.recommendedActions, ["권장행동", "주의사항", "대피"])
         ]
@@ -316,6 +326,15 @@ private extension RiskQuestionResolver {
             if condition && !result.contains(intent) { result.append(intent) }
         }
 
+        let mentionsVisitor = [
+            "어린이", "아이", "아동", "유아", "초등학생", "성인", "노약자", "세이하"
+        ].contains { question.contains($0) }
+        let asksSuitability = [
+            "들어가", "입수", "물놀이", "데려가", "이용해도", "적합", "만한가"
+        ].contains { question.contains($0) }
+        let isVisitorSuitabilityQuestion = mentionsVisitor && asksSuitability
+
+        add(.visitorSuitability, when: isVisitorSuitabilityQuestion)
         add(.actualDepthRange, when: ["최고수심", "최저수심", "수심범위", "최대수심", "최소수심"].contains { question.contains($0) })
         add(.actualDepth, when: ["수심", "물깊이"].contains { question.contains($0) } && !result.contains(.actualDepthRange))
         add(.temperature, when: ["기온", "온도", "몇도", "더워", "추워"].contains { question.contains($0) })
@@ -325,8 +344,8 @@ private extension RiskQuestionResolver {
         add(.stationWaterLevel, when: ["관측소수위", "관측수위", "수위관측"].contains { question.contains($0) })
         add(.valleyEstimatedWaterLevel, when: ["계곡추정수위", "계곡수위추정", "추정수위", "수위추정"].contains { question.contains($0) })
         add(.waterLevelPredictions, when: ["예측수위", "미래수위", "수위예측", "수위전망"].contains { question.contains($0) })
-        add(.riskAssessment, when: ["위험등급", "위험도", "안전등급", "위험해", "안전해", "괜찮아"].contains { question.contains($0) })
-        add(.recommendedActions, when: ["권장행동", "어떻게해야", "행동", "주의사항", "대피", "놀아도돼", "가도돼"].contains { question.contains($0) })
+        add(.riskAssessment, when: !isVisitorSuitabilityQuestion && ["위험등급", "위험도", "안전등급", "위험해", "안전해", "괜찮아"].contains { question.contains($0) })
+        add(.recommendedActions, when: !isVisitorSuitabilityQuestion && ["권장행동", "어떻게해야", "행동", "주의사항", "대피", "놀아도돼", "가도돼"].contains { question.contains($0) })
 
         if question.contains("기상상태") || question.contains("날씨") {
             add(.precipitationType, when: true)
