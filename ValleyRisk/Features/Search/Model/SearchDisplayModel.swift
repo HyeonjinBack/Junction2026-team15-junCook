@@ -5,6 +5,12 @@
 
 import Foundation
 
+/// 검색 탭 내비게이션 경로입니다. 상세와 검색 입력을 한 path로 관리해 스택 순서가 꼬이지 않게 합니다.
+enum SearchRoute: Hashable {
+    case detail(ValleyListItemDisplay)
+    case searchInput
+}
+
 /// 검색 리스트 한 행의 표시 값입니다.
 struct ValleyListItemDisplay: Identifiable, Equatable, Hashable, Codable {
     let id: String
