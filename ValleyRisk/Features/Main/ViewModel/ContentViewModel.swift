@@ -712,6 +712,7 @@ extension ContentViewModel {
         let rain = await fetchRainfallSummary(for: valleys)
         let depth = await fetchWaterPlaySummary(for: valleys)
         let floodForecasts = await fetchFloodForecasts()
+        let floodStatuses = floodForecasts.map(RegionSummaryBuilder.floodForecastStatuses)
 
         printSummary(
             issueTime: issueTime,
@@ -719,9 +720,15 @@ extension ContentViewModel {
             water: water,
             rain: rain,
             depth: depth,
-            floodForecasts: floodForecasts
+            floodStatuses: floodStatuses
         )
-        printValleyDetails(samples: samples, water: water, rain: rain, depth: depth)
+        printValleyDetails(
+            samples: samples,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodStatuses: floodStatuses
+        )
     }
 
     // MARK: 수집
@@ -1007,7 +1014,7 @@ extension ContentViewModel {
         water: RegionWaterLevelSummary?,
         rain: RegionRainfallSummary?,
         depth: RegionWaterPlaySummary?,
-        floodForecasts: [FloodForecastDTO]?
+        floodStatuses: [String: FloodForecastStatus]?
     ) {
         print("\n========== 경상북도 계곡 실황 요약 ==========")
         print("기준시각: \(readableTime(issueTime)) (10분 실황)")
@@ -1058,7 +1065,7 @@ extension ContentViewModel {
             print("반경 \(radius)km 안 물놀이지점 없음: \(depth.unmatchedValleyNames.joined(separator: ", "))")
         }
 
-        printFloodForecastLine(floodForecasts)
+        printFloodForecastLine(floodStatuses, water: water)
         print("==========================================")
     }
 
@@ -1066,7 +1073,8 @@ extension ContentViewModel {
         samples: [WeatherGridSample],
         water: RegionWaterLevelSummary?,
         rain: RegionRainfallSummary?,
-        depth: RegionWaterPlaySummary?
+        depth: RegionWaterPlaySummary?,
+        floodStatuses: [String: FloodForecastStatus]?
     ) {
         let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { result, match in
             result[match.valleyName] = match
@@ -1103,6 +1111,13 @@ extension ContentViewModel {
                     "  유량 \(number(match.flowRate, unit: "㎥/s", fractionDigits: 2)) | " +
                     "관측 \(match.changeSampleCount)건 | 기준수위 \(warningLevelLine(match))"
                 )
+
+                // 홍수예보는 관측소 코드로만 붙입니다. 계곡 최근접 관측소에 발령이 없으면 줄을 생략합니다.
+                if let status = floodStatuses?[match.stationCode], status.isActive {
+                    let forecast = status.forecastAt.map { " | \(clockTime($0)) 도달예상" } ?? ""
+                    let river = status.riverName.map { " | \($0)" } ?? ""
+                    print("  ⚠ 홍수예보 \(status.kind)\(river)\(forecast)")
+                }
             } else {
                 print("수위 반경 밖")
             }
@@ -1216,20 +1231,29 @@ extension ContentViewModel {
     /// 홍수예보 발령 한 줄입니다.
     ///
     /// 발령이 없는 것과 조회에 실패한 것은 다른 상태라 구분해 적습니다.
-    private func printFloodForecastLine(_ forecasts: [FloodForecastDTO]?) {
-        guard let forecasts else {
+    private func printFloodForecastLine(
+        _ statuses: [String: FloodForecastStatus]?,
+        water: RegionWaterLevelSummary?
+    ) {
+        guard let statuses else {
             print("홍수예보       조회 실패")
             return
         }
 
-        guard !forecasts.isEmpty else {
+        let active = statuses.values.filter(\.isActive)
+        guard !active.isEmpty else {
             print("홍수예보       발령 없음")
             return
         }
 
-        print("홍수예보       발령 \(forecasts.count)건")
-        for forecast in forecasts {
-            print("  \(forecast.summary)")
+        // 계곡의 최근접 관측소에 걸린 발령만 계곡별 상세에 나타납니다.
+        let valleyStationCodes = Set((water?.matches ?? []).map(\.stationCode))
+        let matchedCount = active.filter { valleyStationCodes.contains($0.stationCode) }.count
+
+        print("홍수예보       발령 \(active.count)건 (계곡에 걸린 곳 \(matchedCount)곳)")
+        for status in active.sorted(by: { ($0.announcedAt ?? "") > ($1.announcedAt ?? "") }) {
+            let river = status.riverName.map { " · \($0)" } ?? ""
+            print("  \(status.kind) | \(status.stationName ?? status.stationCode)\(river)")
         }
     }
 
