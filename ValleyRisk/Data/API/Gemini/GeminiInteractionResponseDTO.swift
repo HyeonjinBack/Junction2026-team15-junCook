@@ -7,7 +7,7 @@
 
 import Foundation
 
-/// Gemini Interactions API의 공통 응답 중 질문 매칭에 필요한 항목만 파싱합니다.
+/// Gemini Interactions API의 공통 텍스트 응답을 파싱합니다.
 nonisolated struct GeminiInteractionResponseDTO: Decodable, Sendable {
     let id: String?
     let status: String?

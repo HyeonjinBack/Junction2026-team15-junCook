@@ -2,12 +2,10 @@
 //  GeminiChatRequestDTO.swift
 //  ValleyRisk
 //
-//  Created by 백현진 on 8/23/26.
-//
 
 import Foundation
 
-/// 시스템 지침과 구조화된 계곡 메타데이터를 함께 전달하는 요청입니다.
+/// Gemini Interactions API에 시스템 프롬프트와 입력 원문을 전달하는 요청입니다.
 nonisolated struct GeminiChatRequestDTO: Encodable, Sendable {
     let model: String
     let systemInstruction: String

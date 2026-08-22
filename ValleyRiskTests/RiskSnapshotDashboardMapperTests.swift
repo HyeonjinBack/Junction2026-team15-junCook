@@ -130,57 +130,21 @@ final class RiskSnapshotDashboardMapperTests: XCTestCase {
         XCTAssertEqual(risk.recommendedActions, ["현장 통제에 따르세요."])
     }
 
-    func testBinggyeWaterPlayReferenceIsIncludedInGeminiJSON() throws {
+    func testBinggyeWaterPlayReferenceIsMappedToSnapshot() throws {
         let snapshot = try makeMappedBinggyeSnapshot()
-        let input = try GeminiChatPrompt.makeInput(
-            question: "빙계계곡 수심은 어느 정도야?",
-            snapshot: snapshot,
-            previousIntents: [.actualDepth]
-        )
-        let root = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any]
-        )
-        let encodedSnapshot = try XCTUnwrap(
-            root["selected_risk_snapshot"] as? [String: Any]
-        )
-        let water = try XCTUnwrap(encodedSnapshot["water"] as? [String: Any])
-        let reference = try XCTUnwrap(
-            water["water_play_reference"] as? [String: Any]
-        )
+        let reference = snapshot.water.waterPlayReference
 
-        XCTAssertEqual(encodedSnapshot["schema_version"] as? String, "risk-context-v2")
-        XCTAssertEqual(reference["availability"] as? String, "available")
-        XCTAssertEqual(reference["source"] as? String, "생활안전지도 물놀이관리지역")
-        XCTAssertEqual(reference["retrieved_at"] as? String, generatedAt)
-        XCTAssertEqual(reference["area_name"] as? String, "빙계계곡 2구역")
-        XCTAssertEqual(reference["place_type"] as? String, "계곡")
-        XCTAssertEqual(reference["match_distance_kilometers"] as? Double, 0.1)
-        XCTAssertEqual(reference["average_depth_meters"] as? Double, 0.5)
-        XCTAssertEqual(reference["maximum_depth_meters"] as? Double, 1.0)
-        XCTAssertEqual(reference["is_danger_zone"] as? Bool, false)
-        XCTAssertEqual(reference["is_deceptive"] as? Bool, false)
-        XCTAssertEqual(root["previous_intents"] as? [String], ["actualDepth"])
-        XCTAssertFalse(input.contains("+0.50m"))
-        XCTAssertFalse(input.contains("6시간 이내"))
-    }
-
-    func testUnavailableActualDepthUsesRegisteredDepthOnlyAsReference() throws {
-        let snapshot = try makeMappedBinggyeSnapshot()
-
-        let answer = RiskSnapshotQueryAnswerBuilder.answer(
-            for: [.actualDepth],
-            snapshot: snapshot
-        )
-
-        XCTAssertTrue(answer.contains("현재 빙계계곡의 현장 실제 수심 정보를 확인할 수 없습니다"))
-        XCTAssertTrue(answer.contains("빙계계곡 2구역"))
-        XCTAssertTrue(answer.contains("계곡에서 약 0.1km 거리"))
-        XCTAssertTrue(answer.contains("등록 평균 수심 0.5m"))
-        XCTAssertTrue(answer.contains("등록 최대 수심 1m"))
-        XCTAssertTrue(answer.contains("참고값"))
-        XCTAssertTrue(answer.contains("현재 현장 수심이 아닙니다"))
-        XCTAssertFalse(answer.contains("현재 현장 수심은 0.5m"))
-        XCTAssertFalse(answer.contains("실제 수심은 0.5m"))
+        XCTAssertEqual(snapshot.schemaVersion, "risk-context-v2")
+        XCTAssertEqual(reference.availability, .available)
+        XCTAssertEqual(reference.source, "생활안전지도 물놀이관리지역")
+        XCTAssertEqual(reference.retrievedAt, generatedAt)
+        XCTAssertEqual(reference.areaName, "빙계계곡 2구역")
+        XCTAssertEqual(reference.placeType, "계곡")
+        XCTAssertEqual(reference.matchDistanceKilometers, 0.1)
+        XCTAssertEqual(reference.averageDepthMeters, 0.5)
+        XCTAssertEqual(reference.maximumDepthMeters, 1.0)
+        XCTAssertEqual(reference.isDangerZone, false)
+        XCTAssertEqual(reference.isDeceptive, false)
     }
 
     func testCompleteHydrologyAndActiveFloodMapToAvailableRiskAssessment() throws {

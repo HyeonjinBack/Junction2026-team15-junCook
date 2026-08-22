@@ -35,7 +35,7 @@ nonisolated struct GeminiEndpoint: Requestable {
         self.headers = headers
     }
 
-    /// 라우팅과 근거 기반 답변이 공유하는 Interactions API 요청입니다.
+    /// 프롬프트 구성과 독립적인 Interactions API 요청입니다.
     static func interaction<Body: Encodable>(
         body: Body,
         apiKey: String? = AppConfiguration.geminiAPIKey

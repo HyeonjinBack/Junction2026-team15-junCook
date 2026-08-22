@@ -25,8 +25,6 @@ struct ContentView: View {
     /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
     @State private var isKeyboardVisible = false
 
-    private let riskChatAnswerService = RiskChatAnswerService()
-
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             TabView(selection: $selectedTab) {
@@ -114,12 +112,15 @@ struct ContentView: View {
         .task {
             guard Self.isAPIFetchEnabled else { return }
 
-            // 챗봇이 쓰는 riskSnapshots는 계곡 목록 조회에서 만들어지므로 둘 다 필요합니다.
+            // 챗봇 계곡 목록의 riskSnapshots는 계곡 목록 조회에서 만들어지므로 둘 다 필요합니다.
             await viewModel.fetchGyeongbukValleys()
             await viewModel.fetchGyeongbukSummary()
         }
         .onChange(of: viewModel.riskSnapshots) { _, snapshots in
             chatbotViewModel?.updateSnapshots(snapshots)
+        }
+        .onChange(of: viewModel.valleyDetailTexts) { _, detailTexts in
+            chatbotViewModel?.updateValleyDetailTexts(detailTexts)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = true }
@@ -132,14 +133,7 @@ struct ContentView: View {
     private func openChatbot() {
         let chatViewModel = ChatbotViewModel(
             snapshots: viewModel.riskSnapshots,
-            followUpAnswerProvider: { question, snapshots, snapshot, previousIntents in
-                try await riskChatAnswerService.answer(
-                    question: question,
-                    snapshots: snapshots,
-                    selectedSnapshot: snapshot,
-                    previousIntents: previousIntents
-                )
-            }
+            valleyDetailTexts: viewModel.valleyDetailTexts
         )
 
         chatbotViewModel = chatViewModel
@@ -147,7 +141,7 @@ struct ContentView: View {
     }
 
     private func closeChatbot() {
-        chatbotViewModel?.cancelStreaming()
+        chatbotViewModel?.cancelRequest()
         isChatbotPresented = false
     }
 

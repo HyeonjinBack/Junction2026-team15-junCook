@@ -53,7 +53,7 @@ struct ChatbotView: View {
             }
         }
         .onDisappear {
-            viewModel.cancelStreaming()
+            viewModel.cancelRequest()
         }
     }
 }
@@ -284,7 +284,7 @@ private extension ChatbotView {
                 .focused($isInputFocused)
                 .submitLabel(.send)
                 .onSubmit(sendMessage)
-                .disabled(viewModel.snapshots.isEmpty)
+                .disabled(!viewModel.isSelectedValleyDetailAvailable)
                 .accessibilityIdentifier("chatbot-input-field")
 
             if viewModel.canSend {
@@ -327,9 +327,13 @@ private extension ChatbotView {
         if viewModel.snapshots.isEmpty {
             return "계곡 정보를 불러오는 중이에요"
         }
-        return viewModel.selectedSnapshot == nil
-            ? "궁금한 것에 대해 물어보세요"
-            : "에 대해 물어보세요"
+        if viewModel.selectedSnapshot == nil {
+            return "먼저 계곡을 선택해 주세요"
+        }
+        if !viewModel.isSelectedValleyDetailAvailable {
+            return "계곡 상세 정보를 불러오는 중이에요"
+        }
+        return "에 대해 물어보세요"
     }
 
     var composerBackground: Color {
@@ -451,6 +455,6 @@ private struct ChatbotMessageRow: View {
 
 private struct ChatbotViewPreview: PreviewProvider {
     static var previews: some View {
-        Text("ChatbotView는 RiskSnapshot과 답변 provider를 주입해 미리 봅니다.")
+        Text("ChatbotView는 RiskSnapshot 목록과 계곡 상세 원문을 주입해 미리 봅니다.")
     }
 }
