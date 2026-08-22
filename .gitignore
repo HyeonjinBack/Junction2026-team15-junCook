@@ -17,3 +17,6 @@ DerivedData/
 # Swift Package Manager
 .build/
 Packages/
+
+# Local API credentials
+Config/Secrets.xcconfig

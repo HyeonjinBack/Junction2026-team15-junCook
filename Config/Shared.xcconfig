@@ -1,0 +1,5 @@
+// Default values keep local and CI builds working without credentials.
+TOUR_API_SERVICE_KEY =
+
+// Local overrides. This file is intentionally excluded from Git.
+#include? "Secrets.xcconfig"
