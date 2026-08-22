@@ -1021,6 +1021,7 @@ extension ContentViewModel {
             print("수위 평균      \(measurementLine(water.level, unit: "m", fractionDigits: 2))")
             print("주의수위 대비  \(ratioLine(water.attentionRatio))")
             print("수위 변화      \(changeLine(water))")
+            print("수위관측소     경상북도 \(water.stationCount)개 (계곡에 걸린 곳 \(water.matches.count)개)")
         } else {
             print("수위 평균      조회 실패")
         }
@@ -1029,6 +1030,7 @@ extension ContentViewModel {
             print("10분 강수량    \(measurementLine(rain.latest, unit: "mm"))")
             print("\(waterLevelWindowMinutes)분 누적      \(measurementLine(rain.accumulated, unit: "mm"))" +
                   "  지금 비 \(rain.rainingCount)곳 · 최근 비 \(rain.recentlyRainedCount)곳")
+            print("우량관측소     경상북도 \(rain.stationCount)개 (계곡에 걸린 곳 \(rain.matches.count)개)")
         } else {
             print("10분 강수량    조회 실패")
         }
@@ -1097,6 +1099,10 @@ extension ContentViewModel {
                     "\(changeMark(match.change)) | \(ratio) | " +
                     "\(match.stationName) \(number(match.distance, unit: "km"))\(observed)"
                 )
+                print(
+                    "  유량 \(number(match.flowRate, unit: "㎥/s", fractionDigits: 2)) | " +
+                    "관측 \(match.changeSampleCount)건 | 기준수위 \(warningLevelLine(match))"
+                )
             } else {
                 print("수위 반경 밖")
             }
@@ -1105,10 +1111,11 @@ extension ContentViewModel {
                 // 미관측 관측소가 있어 누적 0mm와 값 없음을 구분해 씁니다.
                 let accumulated = match.accumulated
                     .map { String(format: "%.1fmm", $0) } ?? "미관측"
+                let observed = match.observedAt.map { " | \(clockTime($0)) 관측" } ?? ""
                 print(
                     "강수 10분 \(number(match.latestRainfall, unit: "mm")) / " +
-                    "\(waterLevelWindowMinutes)분 누적 \(accumulated) | " +
-                    "\(match.stationName) \(number(match.distance, unit: "km"))"
+                    "\(waterLevelWindowMinutes)분 누적 \(accumulated) (\(match.sampleCount)건) | " +
+                    "\(match.stationName) \(number(match.distance, unit: "km"))\(observed)"
                 )
             } else {
                 print("강수 반경 밖")
@@ -1187,6 +1194,23 @@ extension ContentViewModel {
             .joined(separator: " · ")
 
         return "\(dominant.label)  (\(distribution) / 강수 \(summary.precipitatingCount)곳)"
+    }
+
+    /// 관측소의 기준수위 네 단계입니다.
+    ///
+    /// 경상북도 수위관측소 중 3할 정도는 기준수위가 설정돼 있지 않아, 없는 경우를 따로 적습니다.
+    private func warningLevelLine(_ match: ValleyWaterLevel) -> String {
+        let levels = [
+            ("주의", match.attentionLevel),
+            ("경계", match.warningLevel),
+            ("경보", match.alertLevel),
+            ("심각", match.seriousLevel)
+        ]
+        .compactMap { name, level in
+            level.map { "\(name) \(String(format: "%.2f", $0))m" }
+        }
+
+        return levels.isEmpty ? "미설정 관측소" : levels.joined(separator: " · ")
     }
 
     /// 홍수예보 발령 한 줄입니다.
