@@ -7,6 +7,20 @@
 
 import Foundation
 
+/// 요청 본문을 어떤 형식으로 실어 보낼지입니다.
+nonisolated enum HTTPBodyEncoding {
+    case json
+    /// 폼 인코딩입니다. 한글 값을 보낼 때는 charset을 밝혀야 하는 서버가 있습니다.
+    case formURLEncoded
+
+    var contentType: String {
+        switch self {
+        case .json: "application/json"
+        case .formURLEncoded: "application/x-www-form-urlencoded; charset=UTF-8"
+        }
+    }
+}
+
 nonisolated protocol Requestable {
     var baseURL: String { get }
     var path: String { get }
@@ -14,6 +28,11 @@ nonisolated protocol Requestable {
     var queryParameters: Encodable? { get }
     var bodyParameters: Encodable? { get }
     var headers: [String: String] { get }
+    var bodyEncoding: HTTPBodyEncoding { get }
+}
+
+extension Requestable {
+    var bodyEncoding: HTTPBodyEncoding { .json }
 }
 
 extension Requestable {
@@ -55,11 +74,29 @@ extension Requestable {
             throw NetworkError.encodingError
         }
         
-        guard let encodedBody = try? JSONSerialization.data(withJSONObject: bodyDictionary) else {
-            throw NetworkError.encodingError
+        switch bodyEncoding {
+        case .json:
+            guard let encodedBody = try? JSONSerialization.data(withJSONObject: bodyDictionary) else {
+                throw NetworkError.encodingError
+            }
+
+            return encodedBody
+
+        case .formURLEncoded:
+            let encodedBody = bodyDictionary
+                .map { key, value in
+                    let encodedKey = percentEncoded("\(key)")
+                    let encodedValue = percentEncoded("\(value)")
+                    return "\(encodedKey)=\(encodedValue)"
+                }
+                .joined(separator: "&")
+
+            return Data(encodedBody.utf8)
         }
-        
-        return encodedBody
+    }
+
+    private func percentEncoded(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: queryValueAllowedCharacters) ?? value
     }
     
     func makeURLrequest() throws -> URLRequest {
@@ -93,7 +130,7 @@ extension Requestable {
             request.setValue(value, forHTTPHeaderField: key)
         }
         
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(bodyEncoding.contentType, forHTTPHeaderField: "Content-Type")
         
         return request
     }
