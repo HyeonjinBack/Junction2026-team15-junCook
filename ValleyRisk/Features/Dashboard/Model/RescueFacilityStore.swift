@@ -43,9 +43,9 @@ nonisolated struct RescueFacilityStore {
     init(data: Data) throws {
         let file = try JSONDecoder().decode(File.self, from: data)
 
+        // 시도 필터 대신 반경 매칭만 씁니다. 도 경계 계곡이 인접 도 시설을 놓치지 않게 합니다.
         facilities = file.records.compactMap { record in
             guard
-                record.sido == "경상북도",
                 let category = record.category,
                 let latitudeText = record.rawLatitude,
                 let longitudeText = record.rawLongitude,

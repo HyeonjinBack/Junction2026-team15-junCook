@@ -30,24 +30,32 @@ struct ContentView: View {
             TabView(selection: $selectedTab) {
                 Tab("홈", systemImage: "house.fill", value: AppTab.dashboard) {
                     // 실데이터가 오기 전에는 목 데이터를 스켈레톤으로 보여줍니다.
-                    Group {
-                        if let summary = viewModel.dashboardSummary {
-                            DashBoardView(
-                                summary: summary,
-                                riskValleys: viewModel.riskValleyCards,
-                                onRefresh: {
-                                    Task { await viewModel.fetchGyeongbukSummary() }
-                                }
-                            )
-                        } else {
-                            DashBoardView(
-                                summary: DashboardMockData.summary,
-                                riskValleys: DashboardMockData.riskValleys
-                            )
-                            .redacted(reason: .placeholder)
+                    NavigationStack {
+                        Group {
+                            if let summary = viewModel.dashboardSummary {
+                                DashBoardView(
+                                    summary: summary,
+                                    riskValleys: viewModel.riskValleyCards,
+                                    onRefresh: {
+                                        Task { await viewModel.fetchGyeongbukSummary() }
+                                    }
+                                )
+                            } else {
+                                DashBoardView(
+                                    summary: DashboardMockData.summary,
+                                    riskValleys: DashboardMockData.riskValleys
+                                )
+                                .redacted(reason: .placeholder)
+                            }
+                        }
+                        .toolbar(.hidden, for: .tabBar)
+                        .navigationDestination(for: RiskValleyCardDisplay.self) { card in
+                            // 상세 표시 값은 계곡 이름(card.id) 키로 이미 만들어져 있습니다.
+                            if let detail = viewModel.searchDetails[card.id] {
+                                ValleyDetailView(detail: detail)
+                            }
                         }
                     }
-                    .toolbar(.hidden, for: .tabBar)
                 }
 
                 Tab("검색", systemImage: "water.waves", value: AppTab.search) {

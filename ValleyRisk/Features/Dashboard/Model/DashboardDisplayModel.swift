@@ -41,7 +41,7 @@ struct DashboardSummaryDisplay: Equatable, Codable {
 }
 
 /// 계곡 카드의 라벨-값 한 행입니다. value는 SemiBold, detail은 Medium으로 그립니다.
-struct MetricDisplay: Identifiable, Equatable, Codable {
+struct MetricDisplay: Identifiable, Equatable, Hashable, Codable {
     let label: String
     let value: String
     let detail: String?
@@ -56,7 +56,7 @@ struct MetricDisplay: Identifiable, Equatable, Codable {
 }
 
 /// 위험 계곡 카드 하나의 표시 값입니다.
-struct RiskValleyCardDisplay: Identifiable, Equatable, Codable {
+struct RiskValleyCardDisplay: Identifiable, Equatable, Hashable, Codable {
     let id: String
     let name: String
     let riskGrade: RiskGrade

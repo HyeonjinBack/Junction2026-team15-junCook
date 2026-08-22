@@ -91,12 +91,14 @@ enum SearchMockData {
             riskGrade: item.riskGrade,
             heroImageURL: item.imageURL,
             heroImageName: item.imageName,
+            facilityTags: item.facilityTags,
             metrics: [
                 MetricDisplay(label: "수위", value: "2.10m", detail: "(-0.01m/60분)"),
                 MetricDisplay(label: "수심", value: "1.0m~2.0m"),
                 MetricDisplay(label: "기온", value: "23.9℃"),
                 MetricDisplay(label: "풍속", value: "0.5m/s")
             ],
+            noticeText: "오늘 해당 지역은 맑을 예정이에요. 수위 변화는 비교적 적은 편이에요.",
             rescueBoxCoordinates: rescueBoxes,
             rescuerCoordinates: []
         )

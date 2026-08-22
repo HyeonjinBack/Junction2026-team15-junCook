@@ -27,7 +27,10 @@ struct ValleyDetailDisplay: Equatable, Codable {
     let riskGrade: RiskGrade
     let heroImageURL: URL?
     let heroImageName: String?
+    let facilityTags: [String]
     let metrics: [MetricDisplay]
+    /// 카드와 같은 규칙(비/맑음+수위변화)으로 만든 안내 문구입니다.
+    let noticeText: String
     let rescueBoxCoordinates: [GeoCoordinate]
     let rescuerCoordinates: [GeoCoordinate]
 }

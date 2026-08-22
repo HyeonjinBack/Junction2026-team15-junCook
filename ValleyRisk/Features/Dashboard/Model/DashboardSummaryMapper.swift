@@ -242,6 +242,7 @@ enum DashboardSummaryMapper {
         depth: RegionWaterPlaySummary?,
         floodStatuses: [String: FloodForecastStatus]?,
         details: [String: DashboardValleyDetail],
+        facilityTags: (GeoCoordinate) -> [String] = { _ in [] },
         rescueBoxCoordinates: (GeoCoordinate) -> [GeoCoordinate],
         rescuerCoordinates: (GeoCoordinate) -> [GeoCoordinate] = { _ in [] }
     ) -> [String: ValleyDetailDisplay] {
@@ -267,10 +268,16 @@ enum DashboardSummaryMapper {
                 riskGrade: RiskGrade(dhri: dhri, floodForecastActive: floodActive),
                 heroImageURL: detail?.imageURL,
                 heroImageName: nil,
+                facilityTags: facilityTags(valley.coordinate),
                 metrics: metrics(
                     sample: sampleByValley[valley.name],
                     water: waterMatch,
                     depth: depthByValley[valley.name]
+                ),
+                noticeText: noticeText(
+                    isPrecipitating: sampleByValley[valley.name]?
+                        .precipitationType?.isPrecipitating ?? false,
+                    waterLevelChange: waterMatch?.change
                 ),
                 rescueBoxCoordinates: rescueBoxCoordinates(valley.coordinate),
                 rescuerCoordinates: rescuerCoordinates(valley.coordinate)

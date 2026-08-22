@@ -13,7 +13,10 @@ struct RiskValleyCarousel: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
                 ForEach(cards) { card in
-                    RiskValleyCard(card: card)
+                    NavigationLink(value: card) {
+                        RiskValleyCard(card: card)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .scrollTargetLayout()
