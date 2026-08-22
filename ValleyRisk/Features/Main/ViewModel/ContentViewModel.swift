@@ -21,6 +21,21 @@ final class ContentViewModel: ObservableObject {
     @Published private(set) var riskSnapshots: [RiskSnapshot] = []
     @Published private(set) var isLoadingValleys = false
     @Published private(set) var valleyLoadErrorMessage: String?
+    @Published private(set) var dashboardSummary: DashboardSummaryDisplay?
+    @Published private(set) var riskValleyCards: [RiskValleyCardDisplay] = []
+    @Published private(set) var searchItems: [ValleyListItemDisplay] = []
+    @Published private(set) var searchRegions: [String] = []
+    @Published private(set) var searchDetails: [String: ValleyDetailDisplay] = [:]
+    @Published private(set) var isLoadingSummary = false
+
+    /// TourAPI 원본 캐시입니다. 계곡 목록 경로와 요약 경로가 같은 집합을 공유합니다.
+    private var cachedValleys: [TourAPIValleyResponseDTO.Valley]?
+    /// 계곡 이름별 주소·사진(TourAPI 원본)입니다. 카드 매핑에 씁니다.
+    private var valleyDetailByName: [String: DashboardValleyDetail] = [:]
+    /// 수위관측소 제원 캐시입니다. 60분 요약과 하루 요약이 같은 목록을 씁니다.
+    private var cachedWaterLevelStations: [WaterLevelStationDTO]?
+    /// 인명구조함·위험표지판 번들 데이터입니다. 한 번만 로드합니다.
+    private lazy var rescueFacilityStore = RescueFacilityStore.loadFromBundle()
 
     init(
         networkClient: NetworkClient? = nil,
@@ -112,10 +127,11 @@ final class ContentViewModel: ObservableObject {
         defer { isLoadingValleys = false }
 
         do {
-            let endpoint = try TourAPIEndpoint.valleys()
+            let endpoint = try TourAPIEndpoint.valleys(numOfRows: 200)
             let request = try endpoint.makeURLrequest()
             let dto: TourAPIValleyResponseDTO = try await networkClient.request(for: request)
             let valleys = dto.response.body.items?.item ?? []
+            cachedValleys = valleys
 
             riskSnapshots = valleys.compactMap { makeUnavailableRiskSnapshot(for: $0) }
 
@@ -688,6 +704,10 @@ extension ContentViewModel {
 
     /// 경상북도 계곡 전체의 기온·풍속·강수형태·수위를 한 번에 집계해 로그로 남깁니다.
     func fetchGyeongbukSummary() async {
+        guard !isLoadingSummary else { return }
+        isLoadingSummary = true
+        defer { isLoadingSummary = false }
+
         let valleys: [ValleyPoint]
 
         do {
@@ -713,6 +733,51 @@ extension ContentViewModel {
         let depth = await fetchWaterPlaySummary(for: valleys)
         let floodForecasts = await fetchFloodForecasts()
         let floodStatuses = floodForecasts.map(RegionSummaryBuilder.floodForecastStatuses)
+        let dailyWater = await fetchDailyWaterLevelSummary(for: valleys)
+
+        dashboardSummary = DashboardSummaryMapper.summary(
+            now: Date(),
+            water: water,
+            dailyWater: dailyWater
+        )
+        riskValleyCards = DashboardSummaryMapper.riskCards(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodStatuses: floodStatuses,
+            details: valleyDetailByName,
+            facilityTags: { [store = rescueFacilityStore] coordinate in
+                store?.facilityTags(near: coordinate) ?? []
+            }
+        )
+        searchItems = DashboardSummaryMapper.listItems(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodStatuses: floodStatuses,
+            details: valleyDetailByName,
+            facilityTags: { [store = rescueFacilityStore] coordinate in
+                store?.facilityTags(near: coordinate) ?? []
+            }
+        )
+        searchRegions = DashboardSummaryMapper.regions(from: searchItems)
+        searchDetails = DashboardSummaryMapper.detailDisplays(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodStatuses: floodStatuses,
+            details: valleyDetailByName,
+            rescueBoxCoordinates: { [store = rescueFacilityStore] coordinate in
+                store?.coordinates(near: coordinate) ?? []
+            }
+        )
+        printDashboardMapping()
 
         printSummary(
             issueTime: issueTime,
@@ -734,12 +799,19 @@ extension ContentViewModel {
     // MARK: 수집
 
     private func fetchValleyPoints() async throws -> [ValleyPoint] {
-        let endpoint = try TourAPIEndpoint.valleys(numOfRows: 200)
-        let dto: TourAPIValleyResponseDTO = try await networkClient.request(
-            for: endpoint.makeURLrequest()
-        )
+        let valleys: [TourAPIValleyResponseDTO.Valley]
+        if let cachedValleys {
+            valleys = cachedValleys
+        } else {
+            let endpoint = try TourAPIEndpoint.valleys(numOfRows: 200)
+            let dto: TourAPIValleyResponseDTO = try await networkClient.request(
+                for: endpoint.makeURLrequest()
+            )
+            valleys = dto.response.body.items?.item ?? []
+            cachedValleys = valleys
+        }
 
-        return (dto.response.body.items?.item ?? []).compactMap { valley in
+        return valleys.compactMap { valley in
             guard
                 let latitude = valley.latitude,
                 let longitude = valley.longitude
@@ -747,8 +819,17 @@ extension ContentViewModel {
                 return nil
             }
 
+            let name = valley.title ?? "이름 없음"
+            // TourAPI 이미지가 http로 내려와 ATS에 막히므로 https로 승격합니다.
+            valleyDetailByName[name] = DashboardValleyDetail(
+                address: valley.address,
+                imageURL: (valley.firstImageThumbnail ?? valley.firstImage)
+                    .map { $0.replacingOccurrences(of: "http://", with: "https://") }
+                    .flatMap(URL.init(string:))
+            )
+
             return ValleyPoint(
-                name: valley.title ?? "이름 없음",
+                name: name,
                 coordinate: GeoCoordinate(latitude: latitude, longitude: longitude)
             )
         }
@@ -797,9 +878,7 @@ extension ContentViewModel {
     /// 여러 계곡이 같은 관측소를 쓰는 일이 흔해, 중복을 걸러 내면 호출 수가 줄어듭니다.
     private func fetchWaterLevelSummary(for valleys: [ValleyPoint]) async -> RegionWaterLevelSummary? {
         do {
-            let stations: [WaterLevelStationDTO] = try await fetchHydrology(
-                HydrologyEndpoint.stationList(.waterLevel)
-            )
+            let stations = try await waterLevelStations()
             let gyeongbukStations = stations.filter(\.isGyeongbuk)
             let stationCodes = RegionSummaryBuilder.nearestStationCodes(
                 valleys: valleys,
@@ -824,6 +903,83 @@ extension ContentViewModel {
     /// 관측소별 최근 한 시간 수위를 동시에 받습니다.
     private func fetchWaterLevelTrends(stationCodes: [String]) async -> [String: WaterLevelTrend] {
         let startTime = KMARequestTime.latestTenMinuteGrid(delayMinutes: waterLevelWindowMinutes + 20)
+        let endTime = KMARequestTime.latestTenMinuteGrid()
+
+        return await withTaskGroup(of: WaterLevelTrend?.self) { group in
+            for stationCode in stationCodes {
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+
+                    guard let endpoint = try? HydrologyEndpoint.observations(
+                        .waterLevel,
+                        stationCode: stationCode,
+                        from: startTime,
+                        to: endTime
+                    ) else {
+                        return nil
+                    }
+
+                    let observations: [WaterLevelObservationDTO]? = try? await self.fetchHydrology(endpoint)
+                    guard let observations else { return nil }
+
+                    return WaterLevelTrend(stationCode: stationCode, observations: observations)
+                }
+            }
+
+            return await group.reduce(into: [String: WaterLevelTrend]()) { result, trend in
+                guard let trend else { return }
+                result[trend.stationCode] = trend
+            }
+        }
+    }
+
+    /// 수위관측소 제원을 캐시에서 돌려주거나 한 번만 받아 옵니다.
+    private func waterLevelStations() async throws -> [WaterLevelStationDTO] {
+        if let cachedWaterLevelStations {
+            return cachedWaterLevelStations
+        }
+
+        let stations: [WaterLevelStationDTO] = try await fetchHydrology(
+            HydrologyEndpoint.stationList(.waterLevel)
+        )
+        cachedWaterLevelStations = stations
+        return stations
+    }
+
+    /// 오늘 0시 대비 수위 변화 요약입니다. 대시보드의 추세 문구와 상승/하강/유지 칩에 씁니다.
+    private func fetchDailyWaterLevelSummary(for valleys: [ValleyPoint]) async -> RegionWaterLevelSummary? {
+        do {
+            let stations = try await waterLevelStations()
+            let gyeongbukStations = stations.filter(\.isGyeongbuk)
+            let stationCodes = RegionSummaryBuilder.nearestStationCodes(
+                valleys: valleys,
+                stations: gyeongbukStations
+            )
+            let trends = await fetchDailyWaterLevelTrends(stationCodes: stationCodes)
+
+            return RegionSummaryBuilder.waterLevel(
+                valleys: valleys,
+                stations: gyeongbukStations,
+                trends: trends
+            )
+        } catch let networkError as NetworkError {
+            print("[요약] 하루 수위 자료 조회 실패: \(maskCredentials(networkError.log()))")
+            return nil
+        } catch {
+            print("[요약] 하루 수위 자료 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
+    /// 관측소별로 오늘 0시부터 지금까지 수위를 동시에 받습니다.
+    private func fetchDailyWaterLevelTrends(stationCodes: [String]) async -> [String: WaterLevelTrend] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul") ?? .current
+
+        let startTime = KMARequestTime.latestTenMinuteGrid(
+            from: calendar.startOfDay(for: Date()),
+            delayMinutes: 0
+        )
         let endTime = KMARequestTime.latestTenMinuteGrid()
 
         return await withTaskGroup(of: WaterLevelTrend?.self) { group in
@@ -1007,6 +1163,38 @@ extension ContentViewModel {
     }
 
     // MARK: 출력
+
+    /// 화면(DashBoardView)에 실제로 주입되는 표시 값을 그대로 찍습니다. 화면-데이터 대조용입니다.
+    private func printDashboardMapping() {
+        guard let summary = dashboardSummary else {
+            print("[대시보드] 요약 매핑 결과 없음")
+            return
+        }
+
+        print("\n========== 대시보드 표시 데이터 ==========")
+        print("날짜: \(summary.dateText) | 갱신 시각: \(summary.updatedTimeText)")
+        print(
+            "헤드라인: \(summary.headlineHighlight) 있어요 | " +
+            "게이지 \(Int((summary.gaugeFillRatio * 100).rounded()))% | " +
+            "평균 변화(하루) \(summary.levelDeltaText)"
+        )
+        print("칩(하루 기준): " + summary.trendChips.map(\.text).joined(separator: " · "))
+        print("검색 리스트 \(searchItems.count)곳 · 지역 \(searchRegions.count - 1)개 · 구조함 보유 상세 \(searchDetails.values.filter { !$0.rescueBoxCoordinates.isEmpty }.count)곳")
+        print("위험 계곡 카드 \(riskValleyCards.count)곳 (DHRI 내림차순):")
+
+        for (index, card) in riskValleyCards.enumerated() {
+            let metrics = card.metrics
+                .map { "\($0.label) \($0.value)\($0.detail ?? "")" }
+                .joined(separator: " | ")
+            print("[\(index + 1)] \(card.name) [\(card.riskLabel)] \(card.address)")
+            print("    \(metrics)")
+            print(
+                "    태그: \(card.facilityTags.isEmpty ? "없음" : card.facilityTags.joined(separator: ", ")) | " +
+                "사진: \(card.imageURL?.absoluteString ?? "없음")"
+            )
+        }
+        print("==========================================")
+    }
 
     private func printSummary(
         issueTime: KMARequestTime,
