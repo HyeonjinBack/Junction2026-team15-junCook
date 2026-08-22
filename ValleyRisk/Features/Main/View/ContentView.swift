@@ -152,7 +152,7 @@ struct ContentView: View {
     }
 
     private var chatbotValleyRegionLabels: [String: String] {
-        viewModel.searchItems.reduce(into: viewModel.chatbotValleyRegionLabels) { labels, item in
+        viewModel.searchItems.reduce(into: [:]) { labels, item in
             let addressParts = item.address.split(separator: " ")
             labels[item.name] = addressParts.count > 1
                 ? String(addressParts[1])

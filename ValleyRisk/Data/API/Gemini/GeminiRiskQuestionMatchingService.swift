@@ -138,7 +138,11 @@ final class GeminiRiskQuestionMatchingService {
             throw GeminiRiskQuestionMatchingError.invalidStructuredOutput
         }
         if scope == .outOfScope {
-            guard match.matchedValleyID == nil else {
+            guard match.matchedValleyID == nil,
+                  match.intents.isEmpty,
+                  !match.needsClarification,
+                  match.clarificationReason == nil
+            else {
                 throw GeminiRiskQuestionMatchingError.invalidStructuredOutput
             }
             return match

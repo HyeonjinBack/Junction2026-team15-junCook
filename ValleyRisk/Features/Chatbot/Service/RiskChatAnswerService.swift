@@ -47,9 +47,14 @@ extension RiskChatAnswerError: LocalizedError {
 @MainActor
 final class RiskChatAnswerService {
     private let chatService: GeminiChatService
+    private let matcher: GeminiRiskQuestionMatchingService
 
-    init(chatService: GeminiChatService? = nil) {
+    init(
+        chatService: GeminiChatService? = nil,
+        matcher: GeminiRiskQuestionMatchingService? = nil
+    ) {
         self.chatService = chatService ?? GeminiChatService()
+        self.matcher = matcher ?? GeminiRiskQuestionMatchingService()
     }
 
     func answer(
@@ -61,42 +66,65 @@ final class RiskChatAnswerService {
         guard !snapshots.isEmpty else {
             throw RiskChatAnswerError.noSnapshots
         }
-        guard let referenceSnapshot = referenceSnapshot(
-            for: question,
-            snapshots: snapshots,
-            selectedSnapshot: selectedSnapshot,
-            previousIntents: previousIntents
-        ) else {
-            let fallbackSnapshot = snapshots[0]
-            return RiskChatAnswer(
-                text: "먼저 궁금한 계곡을 선택하거나 질문에 계곡 이름을 적어 주세요.",
-                valleyID: fallbackSnapshot.valley.id,
-                snapshotID: fallbackSnapshot.snapshotID,
-                intents: [],
-                matchSource: .local,
-                needsClarification: true
+        let lockedSnapshot = selectedSnapshot.flatMap { selected in
+            snapshots.first(where: { $0.valley.id == selected.valley.id })
+        }
+        let candidates = snapshots.map {
+            GeminiRiskValleyCandidateDTO(id: $0.valley.id, name: $0.valley.name)
+        }
+        let selectedValley = lockedSnapshot.map {
+            GeminiRiskValleyCandidateDTO(id: $0.valley.id, name: $0.valley.name)
+        }
+
+        let routing: GeminiRiskQuestionMatchDTO
+        do {
+            routing = try await matcher.match(
+                question: question,
+                selectedValley: selectedValley,
+                candidates: candidates,
+                previousIntents: previousIntents
+            )
+        } catch let error as GeminiRiskQuestionMatchingError {
+            guard case .clarificationRequired = error else { throw error }
+            return clarificationAnswer(
+                snapshots: snapshots,
+                lockedSnapshot: lockedSnapshot,
+                referencedValleyID: nil
             )
         }
 
-        let resolution = RiskQuestionResolver.resolve(
-            question: question,
-            snapshots: snapshots,
-            selectedSnapshot: referenceSnapshot,
-            previousIntents: previousIntents
-        )
-        if case .outsideSelectedValley(let referencedValleyID) = resolution {
-            let referencedName = referencedValleyID.flatMap { valleyID in
-                snapshots.first(where: { $0.valley.id == valleyID })?.valley.name
-            }
-            let target = referencedName.map { "\($0) 정보를 보려면" } ?? "다른 계곡 정보를 보려면"
-            return RiskChatAnswer(
-                text: "현재 대화는 \(referenceSnapshot.valley.name)을 기준으로 합니다. \(target) 계곡을 다시 선택해 주세요.",
-                valleyID: referenceSnapshot.valley.id,
-                snapshotID: referenceSnapshot.snapshotID,
-                intents: [],
-                matchSource: .local,
-                needsClarification: true
+        if routing.needsClarification {
+            return clarificationAnswer(
+                snapshots: snapshots,
+                lockedSnapshot: lockedSnapshot,
+                referencedValleyID: routing.matchedValleyID
             )
+        }
+
+        let referenceSnapshot: RiskSnapshot
+        if routing.scope == .outOfScope {
+            referenceSnapshot = lockedSnapshot ?? snapshots[0]
+        } else {
+            guard let matchedValleyID = routing.matchedValleyID else {
+                return clarificationAnswer(
+                    snapshots: snapshots,
+                    lockedSnapshot: lockedSnapshot,
+                    referencedValleyID: nil
+                )
+            }
+            if let lockedSnapshot, matchedValleyID != lockedSnapshot.valley.id {
+                return clarificationAnswer(
+                    snapshots: snapshots,
+                    lockedSnapshot: lockedSnapshot,
+                    referencedValleyID: matchedValleyID
+                )
+            }
+            guard let matchedSnapshot = snapshots.first(where: {
+                $0.valley.id == matchedValleyID
+            }) else {
+                throw RiskChatAnswerError.matchedValleyMissing(matchedValleyID)
+            }
+            referenceSnapshot = matchedSnapshot
         }
 
         let text = try await chatService.answer(
@@ -109,7 +137,7 @@ final class RiskChatAnswerService {
             text: text,
             valleyID: referenceSnapshot.valley.id,
             snapshotID: referenceSnapshot.snapshotID,
-            intents: resolvedIntents(from: resolution, fallback: previousIntents),
+            intents: routing.intents,
             matchSource: .gemini,
             needsClarification: false
         )
@@ -117,46 +145,36 @@ final class RiskChatAnswerService {
 }
 
 private extension RiskChatAnswerService {
-    func referenceSnapshot(
-        for question: String,
+    func clarificationAnswer(
         snapshots: [RiskSnapshot],
-        selectedSnapshot: RiskSnapshot?,
-        previousIntents: [RiskQuestionIntent]
-    ) -> RiskSnapshot? {
-        if let selectedSnapshot {
-            return snapshots.first(where: { $0.valley.id == selectedSnapshot.valley.id })
+        lockedSnapshot: RiskSnapshot?,
+        referencedValleyID: String?
+    ) -> RiskChatAnswer {
+        let referenceSnapshot = lockedSnapshot ?? snapshots[0]
+        let text: String
+
+        if let lockedSnapshot,
+           let referencedValleyID,
+           referencedValleyID != lockedSnapshot.valley.id {
+            let referencedName = snapshots.first(where: {
+                $0.valley.id == referencedValleyID
+            })?.valley.name
+            let target = referencedName.map { "\($0) 정보를 보려면" }
+                ?? "다른 계곡 정보를 보려면"
+            text = "현재 대화는 \(lockedSnapshot.valley.name)을 기준으로 합니다. \(target) 계곡을 다시 선택해 주세요."
+        } else if lockedSnapshot != nil {
+            text = "현재 대화는 \(referenceSnapshot.valley.name)을 기준으로 합니다. 다른 계곡 정보를 보려면 계곡을 다시 선택해 주세요. 현재 계곡에 대한 질문이라면 확인하려는 정보나 안전 항목을 조금 더 구체적으로 적어 주세요."
+        } else {
+            text = "먼저 궁금한 계곡을 선택하거나 질문에 계곡 이름을 적어 주세요."
         }
 
-        switch RiskQuestionResolver.resolve(
-            question: question,
-            snapshots: snapshots,
-            previousIntents: previousIntents
-        ) {
-        case .matched(let match):
-            return snapshots.first(where: { $0.valley.id == match.valleyID })
-        case .needsClarification(let preferredValleyID, _),
-             .needsGemini(let preferredValleyID, _):
-            return preferredValleyID.flatMap { valleyID in
-                snapshots.first(where: { $0.valley.id == valleyID })
-            }
-        case .outsideSelectedValley(let referencedValleyID):
-            return referencedValleyID.flatMap { valleyID in
-                snapshots.first(where: { $0.valley.id == valleyID })
-            }
-        }
-    }
-
-    func resolvedIntents(
-        from resolution: RiskQuestionResolution,
-        fallback: [RiskQuestionIntent]
-    ) -> [RiskQuestionIntent] {
-        switch resolution {
-        case .matched(let match):
-            return match.intents
-        case .needsGemini(_, let recognizedIntents):
-            return recognizedIntents.isEmpty ? fallback : recognizedIntents
-        case .needsClarification, .outsideSelectedValley:
-            return fallback
-        }
+        return RiskChatAnswer(
+            text: text,
+            valleyID: referenceSnapshot.valley.id,
+            snapshotID: referenceSnapshot.snapshotID,
+            intents: [],
+            matchSource: .local,
+            needsClarification: true
+        )
     }
 }

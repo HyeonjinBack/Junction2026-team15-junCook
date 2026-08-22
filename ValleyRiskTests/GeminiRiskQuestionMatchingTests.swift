@@ -61,6 +61,18 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
         XCTAssertTrue(
             (json["system_instruction"] as? String)?.contains("계곡 방문") == true
         )
+        XCTAssertTrue(
+            (json["system_instruction"] as? String)?.contains("다른 계곡을 명시하면") == true
+        )
+        XCTAssertTrue(
+            (json["system_instruction"] as? String)?.contains("후보와 정확히 연결되지 않더라도") == true
+        )
+        XCTAssertTrue(
+            (json["system_instruction"] as? String)?.contains("previous_intents를 사용") == true
+        )
+        XCTAssertTrue(
+            (json["system_instruction"] as? String)?.contains("clarification_reason=null") == true
+        )
     }
 
     func testServiceValidatesAndReturnsQuestionMatch() async throws {
@@ -142,6 +154,52 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
                 return XCTFail("Unexpected error: \(error)")
             }
         }
+    }
+
+    func testOutOfScopeResponseRejectsIntentOrClarificationState() async throws {
+        for output in [
+            """
+            {"scope":"out_of_scope","matched_valley_id":null,"intents":["temperature"],"confidence":"low","needs_clarification":false,"clarification_reason":null}
+            """,
+            """
+            {"scope":"out_of_scope","matched_valley_id":null,"intents":[],"confidence":"low","needs_clarification":true,"clarification_reason":"불필요한 확인"}
+            """
+        ] {
+            let response = try decodeResponse(output: output)
+            let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in response }
+
+            do {
+                _ = try await service.match(
+                    question: "저녁 메뉴를 추천해 줘",
+                    candidates: [
+                        GeminiRiskValleyCandidateDTO(id: "v-1", name: "테스트 계곡")
+                    ]
+                )
+                XCTFail("Expected invalidStructuredOutput")
+            } catch let error as GeminiRiskQuestionMatchingError {
+                guard case .invalidStructuredOutput = error else {
+                    return XCTFail("Unexpected error: \(error)")
+                }
+            }
+        }
+    }
+
+    func testOutOfScopeResponseAcceptsStrictEmptyContract() async throws {
+        let response = try decodeResponse(output: """
+        {"scope":"out_of_scope","matched_valley_id":null,"intents":[],"confidence":"low","needs_clarification":false,"clarification_reason":null}
+        """)
+        let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in response }
+
+        let result = try await service.match(
+            question: "저녁 메뉴를 추천해 줘",
+            candidates: [GeminiRiskValleyCandidateDTO(id: "v-1", name: "테스트 계곡")]
+        )
+
+        XCTAssertEqual(result.scope, .outOfScope)
+        XCTAssertNil(result.matchedValleyID)
+        XCTAssertTrue(result.intents.isEmpty)
+        XCTAssertFalse(result.needsClarification)
+        XCTAssertNil(result.clarificationReason)
     }
 }
 

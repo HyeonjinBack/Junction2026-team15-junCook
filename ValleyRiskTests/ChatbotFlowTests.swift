@@ -187,6 +187,60 @@ final class ChatbotFlowTests: XCTestCase {
         XCTAssertFalse(answer.contains("안전합니다"))
     }
 
+    func testQueryAnswerBuilderPreservesUnavailableAndStaleStates() {
+        let stale = makeSnapshot(
+            weather: .init(
+                availability: .stale,
+                source: "기상청",
+                observedAt: "2026-08-22T09:10:00+09:00",
+                precipitationType: "비",
+                oneHourRainfallMillimeters: 3.5,
+                temperatureCelsius: 22,
+                windSpeedMetersPerSecond: 4
+            )
+        )
+        let staleAnswer = RiskSnapshotQueryAnswerBuilder.answer(
+            for: [.temperature],
+            snapshot: stale
+        )
+        XCTAssertTrue(staleAnswer.contains("오래된 데이터"))
+
+        let unavailable = makeSnapshot(
+            weather: .init(
+                availability: .unavailable,
+                source: "기상청",
+                observedAt: nil,
+                precipitationType: nil,
+                oneHourRainfallMillimeters: nil,
+                temperatureCelsius: nil,
+                windSpeedMetersPerSecond: nil
+            )
+        )
+        let unavailableAnswer = RiskSnapshotQueryAnswerBuilder.answer(
+            for: [.temperature],
+            snapshot: unavailable
+        )
+        XCTAssertTrue(unavailableAnswer.contains("확인할 수 없습니다"))
+    }
+
+    func testQueryAnswerBuilderSeparatesDepthFromWaterLevels() {
+        let answer = RiskSnapshotQueryAnswerBuilder.answer(
+            for: [
+                .actualDepth,
+                .stationWaterLevel,
+                .valleyEstimatedWaterLevel,
+                .waterLevelPredictions
+            ],
+            snapshot: makeSnapshot()
+        )
+
+        XCTAssertTrue(answer.contains("실제 수심은 0.85m"))
+        XCTAssertTrue(answer.contains("관측소 수위는 1.8m"))
+        XCTAssertTrue(answer.contains("계곡 추정 수위는 2.1m"))
+        XCTAssertTrue(answer.contains("예측 수위는"))
+        XCTAssertTrue(answer.contains("실제 수심과 다른 값"))
+    }
+
     func testSelectingValleyPreparesComposerWithoutStartingConversation() {
         var followUpRequestCount = 0
         let snapshot = makeSnapshot()
