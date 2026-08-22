@@ -30,10 +30,10 @@ final class RescueFacilityStoreTests: XCTestCase {
         try RescueFacilityStore(data: Data(fixture.utf8))
     }
 
-    func testLoadsOnlyGyeongbukRecordsWithValidCoordinates() throws {
+    func testLoadsRecordsWithValidCoordinatesRegardlessOfProvince() throws {
         let store = try makeStore()
-        // 경남 1건 제외, 좌표 없는 경북 1건 제외 → 2건
-        XCTAssertEqual(store.facilityCount, 2)
+        // 시도 필터 없이 반경 매칭만 쓰므로 경남 1건 포함, 좌표 없는 1건만 제외 → 3건
+        XCTAssertEqual(store.facilityCount, 3)
     }
 
     func testTagsWithinRadius() throws {
@@ -83,14 +83,14 @@ final class RescueFacilityStoreTests: XCTestCase {
     func testBundledFireStationsLoad() throws {
         let store = RescueFacilityStore.loadFromBundle(resource: "FireStations")
         XCTAssertNotNil(store)
-        // 경북 소방서 18 + 119안전센터 91 = 109건
-        XCTAssertEqual(store!.facilityCount, 109)
+        // 전국 소방서 215 + 119안전센터 1,001 = 1,216건
+        XCTAssertEqual(store!.facilityCount, 1216)
     }
 
     func testBundledDataLoads() throws {
         let store = RescueFacilityStore.loadFromBundle()
         XCTAssertNotNil(store)
-        // 실데이터 기준 경북 유효 레코드는 100건 이상
-        XCTAssertGreaterThan(store!.facilityCount, 100)
+        // 시도 필터 제거로 전국 유효 레코드(약 930건)가 로드됩니다.
+        XCTAssertGreaterThan(store!.facilityCount, 800)
     }
 }

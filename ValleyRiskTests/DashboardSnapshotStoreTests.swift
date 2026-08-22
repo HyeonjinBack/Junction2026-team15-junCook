@@ -57,7 +57,9 @@ final class DashboardSnapshotStoreTests: XCTestCase {
                 "고선계곡": ValleyDetailDisplay(
                     name: "고선계곡", address: "경상북도 봉화군", riskGrade: .caution,
                     heroImageURL: nil, heroImageName: nil,
+                    facilityTags: ["인명 구조함"],
                     metrics: [MetricDisplay(label: "수심", value: "1.0m~2.0m")],
+                    noticeText: "오늘 해당 지역은 맑을 예정이에요. 수위 변화는 비교적 적은 편이에요.",
                     rescueBoxCoordinates: [GeoCoordinate(latitude: 36.98, longitude: 128.96)],
                     rescuerCoordinates: []
                 )
