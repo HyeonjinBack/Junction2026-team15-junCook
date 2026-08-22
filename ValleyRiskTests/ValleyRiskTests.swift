@@ -6,6 +6,7 @@
 //
 
 import XCTest
+@testable import ValleyRisk
 
 final class ValleyRiskTests: XCTestCase {
 

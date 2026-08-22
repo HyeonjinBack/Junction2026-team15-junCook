@@ -29,36 +29,20 @@
 		B791FD703038D18500FDB912 /* ValleyRiskUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ValleyRiskUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
-/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		B79683873038D6900045B3F8 /* Exceptions for "ValleyRisk" folder in "ValleyRisk" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				App/Source/ValleyRiskTests/ValleyRiskTests.swift,
-			);
-			target = B791FD583038D18400FDB912 /* ValleyRisk */;
-		};
-		B79683883038D6900045B3F8 /* Exceptions for "ValleyRisk" folder in "ValleyRiskTests" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				App/Source/ValleyRiskTests/ValleyRiskTests.swift,
-			);
-			target = B791FD653038D18500FDB912 /* ValleyRiskTests */;
-		};
-/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
-
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		B791FD5B3038D18400FDB912 /* ValleyRisk */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				B79683873038D6900045B3F8 /* Exceptions for "ValleyRisk" folder in "ValleyRisk" target */,
-				B79683883038D6900045B3F8 /* Exceptions for "ValleyRisk" folder in "ValleyRiskTests" target */,
-			);
 			path = ValleyRisk;
 			sourceTree = "<group>";
 		};
 		B791FD733038D18500FDB912 /* ValleyRiskUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ValleyRiskUITests;
+			sourceTree = "<group>";
+		};
+		B79684003038D6900045B3F8 /* ValleyRiskTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ValleyRiskTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -92,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				B791FD5B3038D18400FDB912 /* ValleyRisk */,
+				B79684003038D6900045B3F8 /* ValleyRiskTests */,
 				B791FD733038D18500FDB912 /* ValleyRiskUITests */,
 				B791FD5A3038D18400FDB912 /* Products */,
 			);
@@ -144,6 +129,9 @@
 			);
 			dependencies = (
 				B791FD683038D18500FDB912 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B79684003038D6900045B3F8 /* ValleyRiskTests */,
 			);
 			name = ValleyRiskTests;
 			packageProductDependencies = (
@@ -402,6 +390,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7HK4Z95VZD;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -444,6 +433,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7HK4Z95VZD;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
