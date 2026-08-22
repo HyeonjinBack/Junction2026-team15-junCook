@@ -110,6 +110,8 @@ final class RainfallSummaryTests: XCTestCase {
         XCTAssertEqual(summary.matches[0].stationName, "비오는관측소")
         XCTAssertEqual(summary.matches[0].latestRainfall, 0.5)
         XCTAssertEqual(try XCTUnwrap(summary.matches[0].accumulated), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(summary.stationCount, 2)
+        XCTAssertEqual(summary.matches[0].sampleCount, 2)
         XCTAssertEqual(summary.rainingCount, 1)
         XCTAssertEqual(summary.recentlyRainedCount, 1)
         XCTAssertEqual(try XCTUnwrap(summary.accumulated.average), 0.75, accuracy: 0.0001)

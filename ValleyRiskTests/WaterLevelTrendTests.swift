@@ -85,6 +85,29 @@ final class WaterLevelTrendTests: XCTestCase {
         XCTAssertEqual(trend.sampleCount, 0)
     }
 
+    func testTrendReadsLatestFlowRate() throws {
+        let trend = WaterLevelTrend(
+            stationCode: "2004604",
+            observations: try observations([
+                ("202608221740", "2.02", "1.25"),
+                ("202608221730", "2.02", "1.20")
+            ])
+        )
+
+        XCTAssertEqual(trend.latestFlowRate, 1.25)
+    }
+
+    func testMissingFlowRateIsNil() throws {
+        // 유량을 재지 않는 관측소가 많아 수위만 있고 유량은 비어 있는 경우가 흔합니다.
+        let trend = WaterLevelTrend(
+            stationCode: "2004604",
+            observations: try observations([("202608221740", "2.02", " ")])
+        )
+
+        XCTAssertEqual(trend.latestLevel, 2.02)
+        XCTAssertNil(trend.latestFlowRate)
+    }
+
     // MARK: - 지역 요약 반영
 
     func testRegionSummaryCountsRisingAndFallingValleys() throws {
@@ -120,10 +143,40 @@ final class WaterLevelTrendTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(summary.matches[0].change), 0.10, accuracy: 0.0001)
         XCTAssertEqual(summary.matches[0].observedAt, "202608221740")
         XCTAssertEqual(try XCTUnwrap(summary.matches[1].change), -0.10, accuracy: 0.0001)
+        XCTAssertEqual(summary.stationCount, 2)
         XCTAssertEqual(summary.risingCount, 1)
         XCTAssertEqual(summary.fallingCount, 1)
         XCTAssertEqual(summary.steadyCount, 0)
         XCTAssertEqual(try XCTUnwrap(summary.change.average), 0.0, accuracy: 0.0001)
+    }
+
+    func testMatchCarriesEveryWarningLevel() throws {
+        let stations = try decodeWaterLevelStations(
+            """
+            [ { "wlobscd" : "1", "obsnm" : "봉화군(삼계1교)", "addr" : "경상북도",
+                "lon" : "128-00-00", "lat" : "36-00-00 ",
+                "attwl" : "4.20", "wrnwl" : "5.10", "almwl" : "6.00", "srswl" : "6.88", "pfh" : "6.88" } ]
+            """
+        )
+        let trends = [
+            "1": WaterLevelTrend(stationCode: "1", observations: try observations([
+                ("202608221740", "2.03", "0.55")
+            ]))
+        ]
+
+        let summary = RegionSummaryBuilder.waterLevel(
+            valleys: [ValleyPoint(name: "석천계곡", coordinate: GeoCoordinate(latitude: 36.0, longitude: 128.0))],
+            stations: stations,
+            trends: trends
+        )
+
+        let match = try XCTUnwrap(summary.matches.first)
+        XCTAssertEqual(match.flowRate, 0.55)
+        XCTAssertEqual(match.attentionLevel, 4.20)
+        XCTAssertEqual(match.warningLevel, 5.10)
+        XCTAssertEqual(match.alertLevel, 6.00)
+        XCTAssertEqual(match.seriousLevel, 6.88)
+        XCTAssertEqual(match.changeSampleCount, 1)
     }
 
     func testStationWithoutTrendKeepsMatchWithoutValues() throws {
@@ -173,8 +226,12 @@ final class WaterLevelTrendTests: XCTestCase {
     // MARK: - 헬퍼
 
     private func observations(_ values: [(String, String)]) throws -> [WaterLevelObservationDTO] {
-        try values.map { observedAt, waterLevel in
-            let json = #"{ "wlobscd" : "2004604", "ymdhm" : "\#(observedAt)", "wl" : "\#(waterLevel)", "fw" : " " }"#
+        try observations(values.map { ($0.0, $0.1, " ") })
+    }
+
+    private func observations(_ values: [(String, String, String)]) throws -> [WaterLevelObservationDTO] {
+        try values.map { observedAt, waterLevel, flowRate in
+            let json = #"{ "wlobscd" : "2004604", "ymdhm" : "\#(observedAt)", "wl" : "\#(waterLevel)", "fw" : "\#(flowRate)" }"#
             return try JSONDecoder().decode(WaterLevelObservationDTO.self, from: Data(json.utf8))
         }
     }
