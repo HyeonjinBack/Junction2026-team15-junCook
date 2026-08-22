@@ -23,7 +23,7 @@ final class ValleyRiskUITests: XCTestCase {
     }
 
     @MainActor
-    func testExample() throws {
+    func testChatbotOpensFullScreenAndFocusesComposerAfterValleySelection() throws {
         let app = XCUIApplication()
         app.launch()
 
@@ -34,8 +34,26 @@ final class ValleyRiskUITests: XCTestCase {
 
         XCTAssertTrue(
             app.buttons["chatbot-close-button"].waitForExistence(timeout: 3),
-            "플로팅 버튼을 누르면 챗봇 화면이 표시되어야 합니다."
+            "챗봇 탭을 누르면 풀스크린 챗봇이 표시되어야 합니다."
         )
+        XCTAssertTrue(app.staticTexts["chatbot-welcome-title"].exists)
+        XCTAssertTrue(app.textFields["chatbot-input-field"].exists)
+
+        _ = app.scrollViews["chatbot-valley-list"].waitForExistence(timeout: 12)
+        attachScreenshot(name: "챗봇 초기 계곡 선택 화면")
+
+        let valleyButton = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chatbot-valley-'")
+        ).firstMatch
+        if valleyButton.exists {
+            valleyButton.tap()
+
+            XCTAssertTrue(
+                app.buttons["chatbot-selected-valley-chip"].waitForExistence(timeout: 2)
+            )
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 2))
+            attachScreenshot(name: "계곡 선택 캡슐과 키보드 화면")
+        }
     }
 
     @MainActor
@@ -44,5 +62,12 @@ final class ValleyRiskUITests: XCTestCase {
         measure(metrics: [XCTApplicationLaunchMetric()]) {
             XCUIApplication().launch()
         }
+    }
+
+    private func attachScreenshot(name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

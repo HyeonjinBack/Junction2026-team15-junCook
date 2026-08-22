@@ -11,14 +11,13 @@ import Combine
 @MainActor
 final class ChatbotViewModel: ObservableObject {
     @Published private(set) var snapshots: [RiskSnapshot]
-    @Published private(set) var step: ChatbotStep = .valleySelection
+    @Published private(set) var step: ChatbotStep = .discovery
     @Published private(set) var selectedSnapshot: RiskSnapshot?
     @Published private(set) var messages: [ChatbotMessage] = []
     @Published var inputText = ""
     @Published private(set) var isStreaming = false
     @Published var errorMessage: String?
 
-    private let staticAnswerProvider: ChatbotStaticAnswerProvider
     private let followUpAnswerProvider: ChatbotFollowUpAnswerProvider
     private(set) var previousIntents: [RiskQuestionIntent] = []
     private var streamTask: Task<Void, Never>?
@@ -26,11 +25,9 @@ final class ChatbotViewModel: ObservableObject {
 
     init(
         snapshots: [RiskSnapshot],
-        staticAnswerProvider: @escaping ChatbotStaticAnswerProvider,
         followUpAnswerProvider: @escaping ChatbotFollowUpAnswerProvider
     ) {
         self.snapshots = snapshots
-        self.staticAnswerProvider = staticAnswerProvider
         self.followUpAnswerProvider = followUpAnswerProvider
     }
 
@@ -40,6 +37,12 @@ final class ChatbotViewModel: ObservableObject {
 
     var selectedValleyName: String? {
         selectedSnapshot?.valley.name
+    }
+
+    var canSend: Bool {
+        !snapshots.isEmpty
+            && !isStreaming
+            && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func updateSnapshots(_ snapshots: [RiskSnapshot]) {
@@ -68,7 +71,7 @@ final class ChatbotViewModel: ObservableObject {
     func selectValley(_ snapshot: RiskSnapshot) {
         cancelStreaming()
         selectedSnapshot = snapshot
-        step = .quickQuestions
+        step = .conversation
         messages = []
         previousIntents = []
         inputText = ""
@@ -77,7 +80,7 @@ final class ChatbotViewModel: ObservableObject {
 
     func reset() {
         cancelStreaming()
-        step = .valleySelection
+        step = .discovery
         selectedSnapshot = nil
         messages = []
         previousIntents = []
@@ -85,43 +88,22 @@ final class ChatbotViewModel: ObservableObject {
         errorMessage = nil
     }
 
-    /// 첫 질문은 Gemini를 호출하지 않고 RISK_SNAPSHOT 값만 사용합니다.
-    func selectQuickQuestion(_ question: StaticChatQuestion) {
-        guard let snapshot = selectedSnapshot, !isStreaming else { return }
-
-        let questionText = question.title(for: snapshot.valley.name)
-        let answerText = staticAnswerProvider(question, snapshot)
-
-        messages.append(
-            ChatbotMessage(
-                role: .user,
-                text: questionText,
-                source: .staticRiskSnapshot
-            )
-        )
-        messages.append(
-            ChatbotMessage(
-                role: .assistant,
-                text: answerText,
-                source: .staticRiskSnapshot
-            )
-        )
-
-        previousIntents = question.riskQuestionIntents
-        step = .conversation
-    }
-
-    func sendFollowUp() {
-        let question = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !isStreaming, let snapshot = selectedSnapshot else { return }
+    func sendMessage() {
+        let question = inputText
+        guard canSend else { return }
+        let lockedSnapshot = selectedSnapshot
 
         inputText = ""
         errorMessage = nil
+        step = .conversation
         messages.append(
             ChatbotMessage(
                 role: .user,
                 text: question,
-                source: .localRiskSnapshot
+                source: .localRiskSnapshot,
+                valleyContext: lockedSnapshot.map {
+                    ChatbotValleyContext(id: $0.valley.id, name: $0.valley.name)
+                }
             )
         )
 
@@ -149,18 +131,25 @@ final class ChatbotViewModel: ObservableObject {
                 let answer = try await self.followUpAnswerProvider(
                     question,
                     currentSnapshots,
-                    snapshot,
+                    lockedSnapshot,
                     currentIntents
                 )
                 try Task.checkCancellation()
                 guard self.activeRequestID == requestID else { return }
 
-                guard let matchedSnapshot = self.snapshots.first(where: {
+                guard let answeredSnapshot = self.snapshots.first(where: {
                     $0.valley.id == answer.valleyID
-                }), matchedSnapshot.snapshotID == answer.snapshotID else {
+                }), answeredSnapshot.snapshotID == answer.snapshotID else {
                     throw RiskChatAnswerError.snapshotChanged
                 }
-                self.selectedSnapshot = matchedSnapshot
+                if let lockedSnapshot {
+                    guard answer.valleyID == lockedSnapshot.valley.id else {
+                        throw RiskChatAnswerError.answerOutsideSelectedValley
+                    }
+                    guard self.selectedSnapshot?.valley.id == lockedSnapshot.valley.id else {
+                        throw CancellationError()
+                    }
+                }
 
                 self.setSource(
                     answer.matchSource == .gemini
@@ -232,7 +221,7 @@ private extension ChatbotViewModel {
         messages[index].isStreaming = false
         if needsClarification {
             previousIntents = []
-        } else if !intents.isEmpty {
+        } else {
             previousIntents = intents
         }
         finishRequest()
@@ -277,24 +266,5 @@ private extension ChatbotViewModel {
             chunks.append(current)
         }
         return chunks
-    }
-}
-
-private extension StaticChatQuestion {
-    var riskQuestionIntents: [RiskQuestionIntent] {
-        switch self {
-        case .waterDepth:
-            return [.actualDepth]
-        case .weather:
-            return [.precipitationType, .rainfall, .temperature, .windSpeed]
-        case .minMaxWaterDepth:
-            return [.actualDepthRange]
-        case .waterLevelForecast:
-            return [.waterLevelPredictions]
-        case .currentRisk:
-            return [.riskAssessment]
-        case .recommendedAction:
-            return [.recommendedActions]
-        }
     }
 }

@@ -88,21 +88,19 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-
-            if isChatbotPresented, let chatbotViewModel {
-                Color.black.opacity(0.12)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        closeChatbot()
-                    }
-
+        }
+        .fullScreenCover(
+            isPresented: $isChatbotPresented,
+            onDismiss: {
+                chatbotViewModel = nil
+            }
+        ) {
+            if let chatbotViewModel {
                 ChatbotView(
                     viewModel: chatbotViewModel,
+                    valleyRegionLabels: chatbotValleyRegionLabels,
                     onClose: closeChatbot
                 )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 88)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             // 스플래시는 모든 화면 위를 덮고, 끝나면 바로 홈이 나타납니다.
@@ -113,7 +111,6 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isChatbotPresented)
         .task {
             guard Self.isAPIFetchEnabled else { return }
 
@@ -135,12 +132,6 @@ struct ContentView: View {
     private func openChatbot() {
         let chatViewModel = ChatbotViewModel(
             snapshots: viewModel.riskSnapshots,
-            staticAnswerProvider: { question, snapshot in
-                RiskSnapshotStaticAnswerBuilder.answer(
-                    for: question,
-                    snapshot: snapshot
-                )
-            },
             followUpAnswerProvider: { question, snapshots, snapshot, previousIntents in
                 try await riskChatAnswerService.answer(
                     question: question,
@@ -158,7 +149,15 @@ struct ContentView: View {
     private func closeChatbot() {
         chatbotViewModel?.cancelStreaming()
         isChatbotPresented = false
-        chatbotViewModel = nil
+    }
+
+    private var chatbotValleyRegionLabels: [String: String] {
+        viewModel.searchItems.reduce(into: viewModel.chatbotValleyRegionLabels) { labels, item in
+            let addressParts = item.address.split(separator: " ")
+            labels[item.name] = addressParts.count > 1
+                ? String(addressParts[1])
+                : item.region
+        }
     }
 }
 
