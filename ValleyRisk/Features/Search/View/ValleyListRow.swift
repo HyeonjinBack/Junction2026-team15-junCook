@@ -35,8 +35,12 @@ struct ValleyListRow: View {
 
                 // 태그가 없어도 한 줄 높이를 유지해 이름·주소 위치를 고정합니다.
                 HStack(spacing: 8) {
-                    ForEach(item.facilityTags, id: \.self) { tag in
-                        FacilityTag(text: tag)
+                    if item.facilityTags.isEmpty {
+                        EmptyFacilityTag()
+                    } else {
+                        ForEach(item.facilityTags, id: \.self) { tag in
+                            FacilityTag(text: tag)
+                        }
                     }
                 }
                 .frame(height: 21, alignment: .leading)

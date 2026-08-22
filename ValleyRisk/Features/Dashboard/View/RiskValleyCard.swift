@@ -53,8 +53,12 @@ struct RiskValleyCard: View {
 
                 // 태그가 없어도 한 줄 높이를 유지해 이름·주소 위치를 고정합니다.
                 HStack(spacing: 8) {
-                    ForEach(card.facilityTags, id: \.self) { tag in
-                        FacilityTag(text: tag)
+                    if card.facilityTags.isEmpty {
+                        EmptyFacilityTag()
+                    } else {
+                        ForEach(card.facilityTags, id: \.self) { tag in
+                            FacilityTag(text: tag)
+                        }
                     }
                 }
                 .frame(height: 21, alignment: .leading)
@@ -129,6 +133,19 @@ struct RiskBadge: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// 시설이 하나도 없을 때 쓰는 회색 "없음" 태그입니다.
+struct EmptyFacilityTag: View {
+    var body: some View {
+        Text("없음")
+            .font(.pretendard(.semiBold, size: 12))
+            .kerning(-0.3)
+            .foregroundStyle(Color.appGray500)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(Color.appGray100, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 

@@ -39,7 +39,28 @@ final class ContentViewModel: ObservableObject {
     /// 소방서·119안전센터 좌표 번들 데이터입니다. "인근 구조 인력"에 씁니다.
     private lazy var fireStationStore = RescueFacilityStore.loadFromBundle(resource: "FireStations")
     /// 구조 인력(안전센터)은 출동 거리를 고려해 구조함보다 넓은 반경을 씁니다. 단위는 km입니다.
-    private static let rescuerRadiusKilometers: Double = 10
+    ///
+    /// 2026-08-23 실측: 전국 소방서·안전센터 1,216곳 기준 20km면 19개 계곡 전부 커버됩니다.
+    private static let rescuerRadiusKilometers: Double = 20
+
+    /// 카드·리스트 태그를 우선순위대로 만들고, 칩 줄 폭을 넘지 않게 앞의 두 개만 남깁니다.
+    private func facilityTags(near coordinate: GeoCoordinate) -> [String] {
+        var tags: [String] = []
+
+        if let rescue = rescueFacilityStore,
+           !rescue.coordinates(near: coordinate, category: "인명구조함").isEmpty {
+            tags.append("인명 구조함")
+        }
+        if let fire = fireStationStore,
+           !fire.coordinates(
+               near: coordinate,
+               category: nil,
+               radiusKilometers: Self.rescuerRadiusKilometers
+           ).isEmpty {
+            tags.append("인근 구조 인력")
+        }
+        return tags
+    }
 
     /// 홈 카드를 "내 근처" 순으로 정렬하기 위한 현재 위치 공급자입니다.
     private let locationProvider: LocationProvider
@@ -809,19 +830,8 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses,
             details: valleyDetailByName,
-            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
-                var tags = rescue?.facilityTags(near: coordinate) ?? []
-                let hasRescuer = fire.map {
-                    !$0.coordinates(
-                        near: coordinate,
-                        category: nil,
-                        radiusKilometers: Self.rescuerRadiusKilometers
-                    ).isEmpty
-                } ?? false
-                if hasRescuer {
-                    tags.append("인근 구조 인력")
-                }
-                return tags
+            facilityTags: { [weak self] coordinate in
+                self?.facilityTags(near: coordinate) ?? []
             },
             userLocation: locationProvider.coordinate
         )
@@ -833,19 +843,8 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses,
             details: valleyDetailByName,
-            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
-                var tags = rescue?.facilityTags(near: coordinate) ?? []
-                let hasRescuer = fire.map {
-                    !$0.coordinates(
-                        near: coordinate,
-                        category: nil,
-                        radiusKilometers: Self.rescuerRadiusKilometers
-                    ).isEmpty
-                } ?? false
-                if hasRescuer {
-                    tags.append("인근 구조 인력")
-                }
-                return tags
+            facilityTags: { [weak self] coordinate in
+                self?.facilityTags(near: coordinate) ?? []
             }
         )
         searchRegions = DashboardSummaryMapper.regions(from: searchItems)
@@ -857,6 +856,9 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses,
             details: valleyDetailByName,
+            facilityTags: { [weak self] coordinate in
+                self?.facilityTags(near: coordinate) ?? []
+            },
             rescueBoxCoordinates: { [store = rescueFacilityStore] coordinate in
                 store?.coordinates(near: coordinate) ?? []
             },
@@ -1280,19 +1282,8 @@ extension ContentViewModel {
             depth: inputs.depth,
             floodStatuses: inputs.floodStatuses,
             details: valleyDetailByName,
-            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
-                var tags = rescue?.facilityTags(near: coordinate) ?? []
-                let hasRescuer = fire.map {
-                    !$0.coordinates(
-                        near: coordinate,
-                        category: nil,
-                        radiusKilometers: Self.rescuerRadiusKilometers
-                    ).isEmpty
-                } ?? false
-                if hasRescuer {
-                    tags.append("인근 구조 인력")
-                }
-                return tags
+            facilityTags: { [weak self] coordinate in
+                self?.facilityTags(near: coordinate) ?? []
             },
             userLocation: userLocation
         )
@@ -1314,7 +1305,7 @@ extension ContentViewModel {
             "평균 변화(하루) \(summary.levelDeltaText)"
         )
         print("칩(하루 기준): " + summary.trendChips.map(\.text).joined(separator: " · "))
-        print("검색 리스트 \(searchItems.count)곳 · 지역 \(searchRegions.count - 1)개 · 구조함 보유 상세 \(searchDetails.values.filter { !$0.rescueBoxCoordinates.isEmpty }.count)곳 · 구조인력 보유 상세 \(searchDetails.values.filter { !$0.rescuerCoordinates.isEmpty }.count)곳")
+        print("검색 리스트 \(searchItems.count)곳 · 지역 \(searchRegions.count - 1)개 · 구조함 \(searchDetails.values.filter { !$0.rescueBoxCoordinates.isEmpty }.count) · 구조인력 \(searchDetails.values.filter { !$0.rescuerCoordinates.isEmpty }.count)곳 보유")
         print("계곡 카드 \(riskValleyCards.count)곳 (위치 있으면 가까운 순, 없으면 DHRI순):")
 
         for (index, card) in riskValleyCards.enumerated() {

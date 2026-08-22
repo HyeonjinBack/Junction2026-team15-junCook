@@ -5,67 +5,84 @@
 
 import SwiftUI
 
-/// 계곡 상세 화면입니다. (Figma Card detail 185:1591)
+/// 계곡 상세 화면입니다. (Figma Card detail 235:5327)
 struct ValleyDetailView: View {
     let detail: ValleyDetailDisplay
+
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 hero
 
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(detail.name)
-                            .font(.pretendard(.bold, size: 30))
-                            .foregroundStyle(.black)
-
-                        Text(detail.address)
-                            .font(.pretendard(.medium, size: 18))
-                            .kerning(-0.45)
-                            .foregroundStyle(Color.appGray500)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Text(detail.riskGrade.safetyLabel)
-                        .font(.pretendard(.semiBold, size: 16))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(detail.riskGrade.badgeColor, in: Capsule())
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 30)
-
-                metricRows
+                titleBlock
                     .padding(.horizontal, 24)
                     .padding(.top, 24)
 
-                Rectangle()
-                    .fill(Color.appGray100)
-                    .frame(height: 8)
+                tagRow
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+
+                Text("수심·기상 정보")
+                    .font(.pretendard(.semiBold, size: 20))
+                    .kerning(-0.5)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 40)
+
+                metricRows
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+
+                noticeBox
+                    .padding(.horizontal, 16)
                     .padding(.top, 28)
 
-                RescueLocationSection(
-                    title: "인명 구조함 위치",
-                    coordinates: detail.rescueBoxCoordinates
-                )
-                .padding(.horizontal, 24)
-                .padding(.top, 30)
+                // 데이터가 있는 시설만 타이틀+지도를 그리고, 없으면 섹션을 통째로 숨깁니다.
+                if !detail.rescueBoxCoordinates.isEmpty {
+                    RescueLocationSection(
+                        title: "인명 구조함",
+                        coordinates: detail.rescueBoxCoordinates
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 40)
+                }
 
-                RescueLocationSection(
-                    title: "인명 구조인력 위치",
-                    coordinates: detail.rescuerCoordinates
-                )
-                .padding(.horizontal, 24)
-                .padding(.top, 30)
+                if !detail.rescuerCoordinates.isEmpty {
+                    RescueLocationSection(
+                        title: "구조 인력",
+                        coordinates: detail.rescuerCoordinates
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 36)
+                }
             }
-            .padding(.bottom, 40)
+            .padding(.bottom, 110)
         }
         .ignoresSafeArea(edges: .top)
-        .toolbar(.hidden, for: .tabBar)
         .background(Color.white)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .topLeading) {
+            backButton
+                .padding(.leading, 24)
+                .padding(.top, 8)
+        }
+    }
+
+    private var backButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.black)
+                .frame(width: 50, height: 50)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
     }
 
     /// 위로 당기면 빈 공간 대신 사진이 늘어나는 스트레치 헤더입니다.
@@ -74,13 +91,11 @@ struct ValleyDetailView: View {
             let stretch = max(0, geometry.frame(in: .global).minY)
 
             heroContent
-                .frame(width: geometry.size.width, height: 254 + stretch)
-                .clipShape(
-                    UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous)
-                )
+                .frame(width: geometry.size.width, height: 240 + stretch)
+                .clipped()
                 .offset(y: -stretch)
         }
-        .frame(height: 254)
+        .frame(height: 240)
     }
 
     private var heroContent: some View {
@@ -109,29 +124,96 @@ struct ValleyDetailView: View {
         }
     }
 
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(detail.name)
+                    .font(.pretendard(.semiBold, size: 28))
+                    .kerning(-0.7)
+                    .foregroundStyle(.black)
+                    .lineLimit(1)
+
+                RiskBadge(text: detail.riskGrade.safetyLabel, color: detail.riskGrade.badgeColor)
+            }
+
+            Text(detail.address)
+                .font(.pretendard(.medium, size: 16))
+                .kerning(-0.4)
+                .foregroundStyle(Color.appGray500)
+        }
+    }
+
+    /// 시설 태그 줄입니다. 하나도 없으면 "없음"으로 표기합니다.
+    private var tagRow: some View {
+        HStack(spacing: 8) {
+            if detail.facilityTags.isEmpty {
+                detailTag("없음", foreground: Color.appGray500, background: Color.appGray100)
+            } else {
+                ForEach(detail.facilityTags, id: \.self) { tag in
+                    detailTag(tag, foreground: .appBlue, background: .appBlue10)
+                }
+            }
+        }
+    }
+
+    private func detailTag(_ text: String, foreground: Color, background: Color) -> some View {
+        Text(text)
+            .font(.pretendard(.semiBold, size: 14))
+            .kerning(-0.35)
+            .foregroundStyle(foreground)
+            .frame(minHeight: 14 * 1.4)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
     private var metricRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 12) {
             ForEach(detail.metrics) { metric in
-                HStack(spacing: 12) {
+                HStack(spacing: 0) {
                     Text(metric.label)
                         .font(.pretendard(.medium, size: 16))
                         .foregroundStyle(Color.appGray500)
 
-                    HStack(spacing: 0) {
-                        Text(metric.value)
-                            .font(.pretendard(.semiBold, size: 16))
-                            .foregroundStyle(metric.label == "수위" ? Color.appBlue : Color.appGray700)
+                    Spacer()
 
-                        if let detailText = metric.detail {
-                            Text(detailText)
-                                .font(.pretendard(.medium, size: 16))
-                        }
+                    Text(metric.value)
+                        .font(.pretendard(.semiBold, size: 16))
+                        .foregroundStyle(metric.label == "수위" ? Color.appBlue : Color.appGray700)
+
+                    if let detailText = metric.detail {
+                        Text(detailText)
+                            .font(.pretendard(.medium, size: 16))
+                            .foregroundStyle(Color.appGray700)
                     }
-                    .foregroundStyle(Color.appGray700)
                 }
                 .kerning(-0.4)
             }
         }
+    }
+
+    private var noticeBox: some View {
+        HStack(spacing: 8) {
+            Image("PredictionIcon")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(Color.appBlue)
+
+            Text(detail.noticeText)
+                .font(.pretendard(.medium, size: 16))
+                .kerning(-0.4)
+                .foregroundStyle(.black)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.appBlue10, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.appBlue, lineWidth: 1)
+        )
     }
 }
 
