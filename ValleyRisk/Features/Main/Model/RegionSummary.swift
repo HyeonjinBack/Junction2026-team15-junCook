@@ -154,6 +154,8 @@ nonisolated struct WaterLevelTrend: Equatable {
     let stationCode: String
     /// 가장 최근 수위입니다. 단위는 m입니다.
     let latestLevel: Double?
+    /// 가장 최근 유량입니다. 단위는 ㎥/s입니다. 유량을 재지 않는 관측소가 많습니다.
+    let latestFlowRate: Double?
     /// 가장 최근 관측시각입니다. `yyyyMMddHHmm` 형식입니다.
     let observedAt: String?
     /// 구간 시작 대비 변화량입니다. 단위는 m입니다.
@@ -171,6 +173,7 @@ nonisolated struct WaterLevelTrend: Equatable {
 
         sampleCount = measurements.count
         latestLevel = measurements.first?.waterLevel
+        latestFlowRate = measurements.first?.flowRate
         observedAt = measurements.first?.observedAt
 
         guard
@@ -201,8 +204,16 @@ nonisolated struct ValleyWaterLevel: Equatable {
     let change: Double?
     /// 변화량 계산에 쓴 관측 건수입니다.
     let changeSampleCount: Int
+    /// 유량입니다. 단위는 ㎥/s입니다.
+    let flowRate: Double?
     /// 주의 수위입니다. 단위는 m입니다.
     let attentionLevel: Double?
+    /// 경계 수위입니다. 단위는 m입니다.
+    let warningLevel: Double?
+    /// 경보 수위입니다. 단위는 m입니다.
+    let alertLevel: Double?
+    /// 심각 수위입니다. 단위는 m입니다.
+    let seriousLevel: Double?
 
     /// 주의수위 대비 현재 수위 비율입니다. 기준수위가 없는 관측소는 값이 없습니다.
     var attentionRatio: Double? {
@@ -217,6 +228,8 @@ nonisolated struct RegionWaterLevelSummary: Equatable {
     let attentionRatio: MeasurementSummary
     /// 조회 구간 동안의 수위 변화량 요약입니다. 단위는 m입니다.
     let change: MeasurementSummary
+    /// 대상 지역의 수위관측소 총 개수입니다.
+    let stationCount: Int
     let matches: [ValleyWaterLevel]
     /// 허용 반경 안에 관측소가 없던 계곡입니다.
     let unmatchedValleyNames: [String]
@@ -325,7 +338,11 @@ nonisolated enum RegionSummaryBuilder {
                     observedAt: trend?.observedAt,
                     change: trend?.change,
                     changeSampleCount: trend?.sampleCount ?? 0,
-                    attentionLevel: station.attentionLevel
+                    flowRate: trend?.latestFlowRate,
+                    attentionLevel: station.attentionLevel,
+                    warningLevel: station.warningLevel,
+                    alertLevel: station.alertLevel,
+                    seriousLevel: station.seriousLevel
                 )
             )
         }
@@ -336,6 +353,7 @@ nonisolated enum RegionSummaryBuilder {
             level: MeasurementSummary(values: matches.map(\.waterLevel)),
             attentionRatio: MeasurementSummary(values: matches.map(\.attentionRatio)),
             change: MeasurementSummary(values: matches.map(\.change)),
+            stationCount: stations.count,
             matches: matches,
             unmatchedValleyNames: unmatchedValleyNames,
             risingCount: changes.filter { $0 > 0 }.count,
@@ -495,12 +513,16 @@ nonisolated struct ValleyRainfall: Equatable {
     /// 조회 구간의 누적 강수량입니다. 단위는 mm입니다.
     let accumulated: Double?
     let observedAt: String?
+    /// 누적에 쓴 관측 건수입니다. 0이면 미관측 관측소입니다.
+    let sampleCount: Int
 }
 
 /// 경상북도 계곡 전체의 강수량 요약입니다.
 nonisolated struct RegionRainfallSummary: Equatable {
     let latest: MeasurementSummary
     let accumulated: MeasurementSummary
+    /// 대상 지역의 우량관측소 총 개수입니다.
+    let stationCount: Int
     let matches: [ValleyRainfall]
     let unmatchedValleyNames: [String]
     /// 지금 비가 오고 있는 계곡 수입니다.
@@ -541,7 +563,8 @@ extension RegionSummaryBuilder {
                     distance: nearest.distance,
                     latestRainfall: trend?.latestRainfall,
                     accumulated: trend?.accumulated,
-                    observedAt: trend?.observedAt
+                    observedAt: trend?.observedAt,
+                    sampleCount: trend?.sampleCount ?? 0
                 )
             )
         }
@@ -549,6 +572,7 @@ extension RegionSummaryBuilder {
         return RegionRainfallSummary(
             latest: MeasurementSummary(values: matches.map(\.latestRainfall)),
             accumulated: MeasurementSummary(values: matches.map(\.accumulated)),
+            stationCount: stations.count,
             matches: matches,
             unmatchedValleyNames: unmatchedValleyNames,
             rainingCount: matches.filter { ($0.latestRainfall ?? 0) > 0 }.count,
