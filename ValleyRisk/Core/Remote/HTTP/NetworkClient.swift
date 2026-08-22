@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import CoreFoundation
 
 /// Network 통신을 담당하는 객체
 final class NetworkClient {
@@ -53,6 +54,51 @@ final class NetworkClient {
         } catch let urlError as URLError {
             throw NetworkError.networkError(urlError)
         }  catch {
+            throw error
+        }
+    }
+
+    func requestText(for request: URLRequest) async throws -> String {
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw NetworkError.invalidResponse
+            }
+
+            try handleStatusCode(httpResponse.statusCode, data: data)
+
+            if let encodingName = httpResponse.textEncodingName {
+                let cfEncoding = CFStringConvertIANACharSetNameToEncoding(encodingName as CFString)
+                if cfEncoding != kCFStringEncodingInvalidId {
+                    let encoding = String.Encoding(
+                        rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding)
+                    )
+                    if let text = String(data: data, encoding: encoding) {
+                        return text
+                    }
+                }
+            }
+
+            if let text = String(data: data, encoding: .utf8) {
+                return text
+            }
+
+            let koreanEncoding = String.Encoding(
+                rawValue: CFStringConvertEncodingToNSStringEncoding(
+                    CFStringEncoding(CFStringEncodings.EUC_KR.rawValue)
+                )
+            )
+            if let text = String(data: data, encoding: koreanEncoding) {
+                return text
+            }
+
+            throw NetworkError.invalidResponse
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw NetworkError.taskCancelled
+        } catch let urlError as URLError {
+            throw NetworkError.networkError(urlError)
+        } catch {
             throw error
         }
     }
