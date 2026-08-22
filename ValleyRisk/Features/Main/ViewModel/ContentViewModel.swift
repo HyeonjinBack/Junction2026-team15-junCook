@@ -6,20 +6,118 @@
 //
 
 import Foundation
+import Combine
 
-final class ContentViewModel {
+@MainActor
+final class ContentViewModel: ObservableObject {
     private let networkClient: NetworkClient
+    private let geminiRiskChatService: GeminiRiskChatService
+    private var firstLoadedValley: TourAPIValleyResponseDTO.Valley?
+    @Published private(set) var riskSnapshots: [RiskSnapshot] = []
+    @Published private(set) var isLoadingValleys = false
+    @Published private(set) var valleyLoadErrorMessage: String?
 
-    init(networkClient: NetworkClient = NetworkClient()) {
+    init(
+        networkClient: NetworkClient? = nil,
+        geminiRiskChatService: GeminiRiskChatService? = nil
+    ) {
+        let networkClient = networkClient ?? NetworkClient()
         self.networkClient = networkClient
+        self.geminiRiskChatService = geminiRiskChatService
+            ?? GeminiRiskChatService(networkClient: networkClient)
+    }
+
+    /// 향후 챗봇 화면에서 계산이 끝난 스냅샷과 질문을 전달하는 진입점입니다.
+    @discardableResult
+    func askGemini(
+        question: String,
+        snapshot: RiskSnapshot,
+        conversationHistory: [GeminiConversationTurn] = []
+    ) async throws -> GeminiRiskReply {
+        try await geminiRiskChatService.ask(
+            question: question,
+            snapshot: snapshot,
+            conversationHistory: conversationHistory
+        )
+    }
+
+    /// 홈의 Gemini 버튼을 직접 눌렀을 때만 API를 한 번 호출합니다.
+    ///
+    /// 아직 계산식 통합 전이므로 TourAPI에서 받은 계곡 식별 정보만 사실로 넣고,
+    /// 기상·수문·위험 정보는 명시적으로 `unavailable`로 전달합니다.
+    func runGeminiConnectionTest() async {
+        guard let valley = firstLoadedValley else {
+            print("[Gemini 버튼 테스트] 계곡 목록이 준비되지 않아 호출하지 않았습니다. 잠시 후 다시 눌러 주세요.")
+            return
+        }
+
+        guard let snapshot = makeGeminiConnectionTestSnapshot(for: valley) else {
+            print("[Gemini 버튼 테스트] 계곡 식별 정보가 불완전해 호출하지 않았습니다.")
+            return
+        }
+
+        print("\n========== Gemini 버튼 테스트 ==========")
+        print("버튼을 눌러 1회 호출합니다.")
+        print("모델: \(GeminiEndpoint.model)")
+        print("기준 계곡: \(snapshot.valley.name)")
+        print("스냅샷 ID: \(snapshot.snapshotID)")
+
+        do {
+            let reply = try await askGemini(
+                question: "Gemini API 연결 테스트입니다. RISK_SNAPSHOT에서 확인 가능한 정보와 확인할 수 없는 정보를 구분해 안내해 주세요.",
+                snapshot: snapshot
+            )
+
+            print("응답: \(reply.answer.answerKo)")
+            print("사용 영역: \(reply.answer.usedFactSections.map(\.rawValue).joined(separator: ", "))")
+            print("데이터 불충분: \(reply.answer.insufficientData)")
+            print("Interaction ID: \(reply.interactionID ?? "미저장(store=false)")")
+        } catch let networkError as NetworkError {
+            print("[Gemini 버튼 테스트 실패] \(maskCredentials(networkError.log()))")
+        } catch let chatError as GeminiRiskChatError {
+            switch chatError {
+            case .interactionNotCompleted(let status, let message):
+                print("[Gemini 버튼 테스트 실패] status=\(status)")
+                if let message, !message.isEmpty {
+                    print("Gemini 오류: \(maskCredentials(message))")
+                }
+            case .missingOutput:
+                print("[Gemini 버튼 테스트 실패] model_output 텍스트가 없습니다.")
+            case .invalidStructuredOutput(let output):
+                print("[Gemini 버튼 테스트 실패] 구조화 응답 디코딩에 실패했습니다.")
+                print("응답 미리보기: \(String(output.prefix(500)))")
+            case .snapshotMismatch(let expected, let received):
+                print("[Gemini 버튼 테스트 실패] 스냅샷 불일치 expected=\(expected), received=\(received)")
+            case .emptyQuestion:
+                print("[Gemini 버튼 테스트 실패] 질문이 비어 있습니다.")
+            }
+        } catch {
+            print("[Gemini 버튼 테스트 실패] \(maskCredentials(error.localizedDescription))")
+        }
+
+        print("=======================================")
     }
 
     func fetchGyeongbukValleys() async {
+        guard !isLoadingValleys else { return }
+        isLoadingValleys = true
+        valleyLoadErrorMessage = nil
+        defer { isLoadingValleys = false }
+
         do {
             let endpoint = try TourAPIEndpoint.valleys()
             let request = try endpoint.makeURLrequest()
             let dto: TourAPIValleyResponseDTO = try await networkClient.request(for: request)
             let valleys = dto.response.body.items?.item ?? []
+
+            riskSnapshots = valleys.compactMap { makeUnavailableRiskSnapshot(for: $0) }
+
+            firstLoadedValley = valleys.first {
+                $0.contentId != nil
+                    && $0.title != nil
+                    && $0.latitude != nil
+                    && $0.longitude != nil
+            }
 
             printValleys(valleys, totalCount: dto.response.body.totalCount)
 
@@ -28,8 +126,10 @@ final class ContentViewModel {
                 await printHydrologySources(for: valley)
             }
         } catch let networkError as NetworkError {
+            valleyLoadErrorMessage = "계곡 목록을 불러오지 못했습니다."
             print("[TourAPI] 경상북도 계곡 조회 실패: \(networkError.log())")
         } catch {
+            valleyLoadErrorMessage = "계곡 목록을 불러오지 못했습니다."
             print("[TourAPI] 경상북도 계곡 조회 실패: \(error.localizedDescription)")
         }
     }
@@ -475,6 +575,85 @@ final class ContentViewModel {
         return String(preview.prefix(200))
     }
 
+    private func makeGeminiConnectionTestSnapshot(
+        for valley: TourAPIValleyResponseDTO.Valley
+    ) -> RiskSnapshot? {
+        makeUnavailableRiskSnapshot(for: valley)
+    }
+
+    /// 계산 파이프라인 결합 전에는 TourAPI의 계곡 식별 정보만 사용하고,
+    /// 나머지 영역을 명시적으로 `unavailable`로 둡니다.
+    private func makeUnavailableRiskSnapshot(
+        for valley: TourAPIValleyResponseDTO.Valley
+    ) -> RiskSnapshot? {
+        guard
+            let id = valley.contentId,
+            let name = valley.title,
+            let latitude = valley.latitude,
+            let longitude = valley.longitude
+        else {
+            return nil
+        }
+
+        let generatedAt = ISO8601DateFormatter().string(from: Date())
+
+        return RiskSnapshot(
+            snapshotID: "risk-\(id)-\(UUID().uuidString)",
+            generatedAt: generatedAt,
+            valley: RiskSnapshot.Valley(
+                id: id,
+                name: name,
+                latitude: latitude,
+                longitude: longitude
+            ),
+            weatherObservation: RiskSnapshot.WeatherObservation(
+                availability: .unavailable,
+                source: "기상 API 미결합",
+                observedAt: nil,
+                precipitationType: nil,
+                oneHourRainfallMillimeters: nil,
+                temperatureCelsius: nil,
+                windSpeedMetersPerSecond: nil
+            ),
+            water: RiskSnapshot.Water(
+                stationObservation: RiskSnapshot.StationWaterLevelObservation(
+                    availability: .unavailable,
+                    source: "수문 API 미결합",
+                    stationCode: nil,
+                    stationName: nil,
+                    observedAt: nil,
+                    waterLevelMeters: nil
+                ),
+                valleyEstimate: RiskSnapshot.ValleyEstimatedWaterLevel(
+                    availability: .unavailable,
+                    calculatedAt: nil,
+                    referenceObservationAt: nil,
+                    waterLevelMeters: nil,
+                    methodVersion: nil
+                ),
+                actualDepth: RiskSnapshot.ActualWaterDepth(
+                    availability: .unavailable,
+                    source: nil,
+                    measuredAt: nil,
+                    depthMeters: nil
+                ),
+                predictions: RiskSnapshot.WaterLevelPredictions(
+                    availability: .unavailable,
+                    calculatedAt: nil,
+                    methodVersion: nil,
+                    values: []
+                )
+            ),
+            riskAssessment: RiskSnapshot.RiskAssessment(
+                availability: .unavailable,
+                assessedAt: nil,
+                grade: nil,
+                reasons: [],
+                recommendedActions: []
+            )
+        )
+    }
+
     /// 로그에 인증키가 섞여 나가지 않도록 가립니다.
     ///
     /// 수문 API는 인증키를 URL 경로에 담기 때문에 오류 메시지에 그대로 노출될 수 있습니다.
@@ -483,7 +662,8 @@ final class ContentViewModel {
             AppConfiguration.kmaAPIHubAuthKey,
             AppConfiguration.kmaForecastServiceKey,
             AppConfiguration.tourAPIServiceKey,
-            AppConfiguration.hydrologyServiceKey
+            AppConfiguration.hydrologyServiceKey,
+            AppConfiguration.geminiAPIKey
         ]
 
         return credentials.compactMap { $0 }.reduce(text) { masked, credential in

@@ -7,7 +7,7 @@
 
 import Foundation
 
-protocol Requestable {
+nonisolated protocol Requestable {
     var baseURL: String { get }
     var path: String { get }
     var httpMethod: HTTPMethod { get }
