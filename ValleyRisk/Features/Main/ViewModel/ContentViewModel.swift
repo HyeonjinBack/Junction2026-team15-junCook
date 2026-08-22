@@ -709,10 +709,19 @@ extension ContentViewModel {
         let samples = await fetchWeatherSamples(for: valleys, issueTime: issueTime)
         let weather = RegionSummaryBuilder.weather(samples: samples)
         let water = await fetchWaterLevelSummary(for: valleys)
+        let rain = await fetchRainfallSummary(for: valleys)
         let depth = await fetchWaterPlaySummary(for: valleys)
+        let floodForecasts = await fetchFloodForecasts()
 
-        printSummary(issueTime: issueTime, weather: weather, water: water, depth: depth)
-        printValleyDetails(samples: samples, water: water, depth: depth)
+        printSummary(
+            issueTime: issueTime,
+            weather: weather,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodForecasts: floodForecasts
+        )
+        printValleyDetails(samples: samples, water: water, rain: rain, depth: depth)
     }
 
     // MARK: 수집
@@ -838,6 +847,84 @@ extension ContentViewModel {
         }
     }
 
+    /// 관측소 제원을 받은 뒤, 계곡에 걸린 우량관측소만 골라 시계열을 조회합니다.
+    ///
+    /// 수위와 같은 방식입니다. 전 관측소 최신 1건 조회로는 누적 강수량을 알 수 없어 기간 조회를 씁니다.
+    private func fetchRainfallSummary(for valleys: [ValleyPoint]) async -> RegionRainfallSummary? {
+        do {
+            let stations: [RainfallStationDTO] = try await fetchHydrology(
+                HydrologyEndpoint.stationList(.rainfall)
+            )
+            let gyeongbukStations = stations.filter(\.isGyeongbuk)
+            let stationCodes = RegionSummaryBuilder.nearestStationCodes(
+                valleys: valleys,
+                stations: gyeongbukStations
+            )
+            let trends = await fetchRainfallTrends(stationCodes: stationCodes)
+
+            return RegionSummaryBuilder.rainfall(
+                valleys: valleys,
+                stations: gyeongbukStations,
+                trends: trends
+            )
+        } catch let networkError as NetworkError {
+            print("[요약] 강수량 자료 조회 실패: \(maskCredentials(networkError.log()))")
+            return nil
+        } catch {
+            print("[요약] 강수량 자료 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
+    /// 관측소별 최근 한 시간 강수량을 동시에 받습니다.
+    private func fetchRainfallTrends(stationCodes: [String]) async -> [String: RainfallTrend] {
+        let startTime = KMARequestTime.latestTenMinuteGrid(delayMinutes: waterLevelWindowMinutes + 20)
+        let endTime = KMARequestTime.latestTenMinuteGrid()
+
+        return await withTaskGroup(of: RainfallTrend?.self) { group in
+            for stationCode in stationCodes {
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+
+                    guard let endpoint = try? HydrologyEndpoint.observations(
+                        .rainfall,
+                        stationCode: stationCode,
+                        from: startTime,
+                        to: endTime
+                    ) else {
+                        return nil
+                    }
+
+                    let observations: [RainfallObservationDTO]? = try? await self.fetchHydrology(endpoint)
+                    guard let observations else { return nil }
+
+                    return RainfallTrend(stationCode: stationCode, observations: observations)
+                }
+            }
+
+            return await group.reduce(into: [String: RainfallTrend]()) { result, trend in
+                guard let trend else { return }
+                result[trend.stationCode] = trend
+            }
+        }
+    }
+
+    /// 홍수예보 발령 정보입니다.
+    ///
+    /// 발령이 없으면 API가 응답 코드 `990`을 돌려주고, 그것은 오류가 아니라 빈 배열이 됩니다.
+    /// 그래서 "조회 실패"와 "발령 없음"을 구분하려고 실패는 `nil`로 돌려줍니다.
+    private func fetchFloodForecasts() async -> [FloodForecastDTO]? {
+        do {
+            return try await fetchHydrology(HydrologyEndpoint.floodForecasts())
+        } catch let networkError as NetworkError {
+            print("[요약] 홍수예보 조회 실패: \(maskCredentials(networkError.log()))")
+            return nil
+        } catch {
+            print("[요약] 홍수예보 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
     /// 계곡별 수심을 붙입니다. 캐시가 살아 있으면 네트워크를 타지 않습니다.
     private func fetchWaterPlaySummary(for valleys: [ValleyPoint]) async -> RegionWaterPlaySummary? {
         guard let areas = await loadWaterPlayAreas() else { return nil }
@@ -918,7 +1005,9 @@ extension ContentViewModel {
         issueTime: KMARequestTime,
         weather: RegionWeatherSummary,
         water: RegionWaterLevelSummary?,
-        depth: RegionWaterPlaySummary?
+        rain: RegionRainfallSummary?,
+        depth: RegionWaterPlaySummary?,
+        floodForecasts: [FloodForecastDTO]?
     ) {
         print("\n========== 경상북도 계곡 실황 요약 ==========")
         print("기준시각: \(readableTime(issueTime)) (10분 실황)")
@@ -936,6 +1025,14 @@ extension ContentViewModel {
             print("수위 평균      조회 실패")
         }
 
+        if let rain {
+            print("10분 강수량    \(measurementLine(rain.latest, unit: "mm"))")
+            print("\(waterLevelWindowMinutes)분 누적      \(measurementLine(rain.accumulated, unit: "mm"))" +
+                  "  지금 비 \(rain.rainingCount)곳 · 최근 비 \(rain.recentlyRainedCount)곳")
+        } else {
+            print("10분 강수량    조회 실패")
+        }
+
         if let depth {
             print("수심 얕은 곳   \(measurementLine(depth.averageDepth, unit: "m"))")
             print("수심 깊은 곳   \(measurementLine(depth.maximumDepth, unit: "m"))")
@@ -949,20 +1046,30 @@ extension ContentViewModel {
             print("반경 \(radius)km 안 수위관측소 없음: \(water.unmatchedValleyNames.joined(separator: ", "))")
         }
 
+        if let rain, !rain.unmatchedValleyNames.isEmpty {
+            let radius = Int(NearestStationFinder.defaultMaximumDistance)
+            print("반경 \(radius)km 안 우량관측소 없음: \(rain.unmatchedValleyNames.joined(separator: ", "))")
+        }
+
         if let depth, !depth.unmatchedValleyNames.isEmpty {
             let radius = Int(RegionSummaryBuilder.waterPlayMaximumDistance)
             print("반경 \(radius)km 안 물놀이지점 없음: \(depth.unmatchedValleyNames.joined(separator: ", "))")
         }
 
+        printFloodForecastLine(floodForecasts)
         print("==========================================")
     }
 
     private func printValleyDetails(
         samples: [WeatherGridSample],
         water: RegionWaterLevelSummary?,
+        rain: RegionRainfallSummary?,
         depth: RegionWaterPlaySummary?
     ) {
         let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { result, match in
+            result[match.valleyName] = match
+        }
+        let rainByValley = (rain?.matches ?? []).reduce(into: [String: ValleyRainfall]()) { result, match in
             result[match.valleyName] = match
         }
         let depthByValley = (depth?.matches ?? []).reduce(into: [String: ValleyWaterPlay]()) { result, match in
@@ -992,6 +1099,19 @@ extension ContentViewModel {
                 )
             } else {
                 print("수위 반경 밖")
+            }
+
+            if let match = rainByValley[sample.valleyName] {
+                // 미관측 관측소가 있어 누적 0mm와 값 없음을 구분해 씁니다.
+                let accumulated = match.accumulated
+                    .map { String(format: "%.1fmm", $0) } ?? "미관측"
+                print(
+                    "강수 10분 \(number(match.latestRainfall, unit: "mm")) / " +
+                    "\(waterLevelWindowMinutes)분 누적 \(accumulated) | " +
+                    "\(match.stationName) \(number(match.distance, unit: "km"))"
+                )
+            } else {
+                print("강수 반경 밖")
             }
 
             if let match = depthByValley[sample.valleyName] {
@@ -1067,6 +1187,26 @@ extension ContentViewModel {
             .joined(separator: " · ")
 
         return "\(dominant.label)  (\(distribution) / 강수 \(summary.precipitatingCount)곳)"
+    }
+
+    /// 홍수예보 발령 한 줄입니다.
+    ///
+    /// 발령이 없는 것과 조회에 실패한 것은 다른 상태라 구분해 적습니다.
+    private func printFloodForecastLine(_ forecasts: [FloodForecastDTO]?) {
+        guard let forecasts else {
+            print("홍수예보       조회 실패")
+            return
+        }
+
+        guard !forecasts.isEmpty else {
+            print("홍수예보       발령 없음")
+            return
+        }
+
+        print("홍수예보       발령 \(forecasts.count)건")
+        for forecast in forecasts {
+            print("  \(forecast.summary)")
+        }
     }
 
     /// 요약용 수위 변화 한 줄입니다.
