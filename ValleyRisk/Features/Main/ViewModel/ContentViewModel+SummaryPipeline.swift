@@ -75,13 +75,14 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses
         )
-        printValleyDetails(
+        valleyDetailTexts = printValleyDetails(
             samples: samples,
             water: water,
             rain: rain,
             depth: depth,
             floodStatuses: floodStatuses
         )
+        saveDashboardSnapshot()
     }
 
     private func fetchValleyPoints() async throws -> [ValleyPoint] {
@@ -115,6 +116,7 @@ extension ContentViewModel {
             )
 
             return ValleyPoint(
+                id: valley.contentId,
                 name: name,
                 coordinate: GeoCoordinate(latitude: latitude, longitude: longitude)
             )

@@ -26,6 +26,8 @@ final class ContentViewModel: ObservableObject {
     @Published var searchItems: [ValleyListItemDisplay] = []
     @Published var searchRegions: [String] = []
     @Published var searchDetails: [String: ValleyDetailDisplay] = [:]
+    /// `printValleyDetails`가 콘솔에 출력한 계곡별 원문을 그대로 보관합니다.
+    @Published var valleyDetailTexts: [String: String] = [:]
     @Published var isLoadingSummary = false
 
     /// TourAPI 원본 캐시입니다. 계곡 목록 경로와 요약 경로가 같은 집합을 공유합니다.
@@ -98,6 +100,7 @@ final class ContentViewModel: ObservableObject {
             searchItems = snapshot.searchItems
             searchRegions = snapshot.searchRegions
             searchDetails = snapshot.searchDetails
+            valleyDetailTexts = snapshot.valleyDetailTexts ?? [:]
         }
     }
 

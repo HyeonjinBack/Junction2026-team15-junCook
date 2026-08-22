@@ -118,12 +118,24 @@ nonisolated struct PrecipitationSummary: Equatable {
 
 /// 이름과 좌표를 가진 계곡 한 곳입니다.
 nonisolated struct ValleyPoint: Equatable {
+    let id: String?
     let name: String
     let coordinate: GeoCoordinate
+
+    init(
+        id: String? = nil,
+        name: String,
+        coordinate: GeoCoordinate
+    ) {
+        self.id = id
+        self.name = name
+        self.coordinate = coordinate
+    }
 }
 
 /// 계곡 한 곳의 격자 기상 실황입니다.
 nonisolated struct WeatherGridSample: Equatable {
+    let valleyID: String?
     let valleyName: String
     let gridX: Int
     let gridY: Int
@@ -133,6 +145,24 @@ nonisolated struct WeatherGridSample: Equatable {
 
     var precipitationType: PrecipitationType? {
         precipitationCode.flatMap { PrecipitationType(rawValue: Int($0)) }
+    }
+
+    init(
+        valleyID: String? = nil,
+        valleyName: String,
+        gridX: Int,
+        gridY: Int,
+        temperature: Double?,
+        windSpeed: Double?,
+        precipitationCode: Double?
+    ) {
+        self.valleyID = valleyID
+        self.valleyName = valleyName
+        self.gridX = gridX
+        self.gridY = gridY
+        self.temperature = temperature
+        self.windSpeed = windSpeed
+        self.precipitationCode = precipitationCode
     }
 }
 
@@ -256,6 +286,7 @@ nonisolated enum RegionSummaryBuilder {
             let grid = KMAGridConverter.grid(for: valley.coordinate)
 
             return WeatherGridSample(
+                valleyID: valley.id,
                 valleyName: valley.name,
                 gridX: grid.gridX,
                 gridY: grid.gridY,
