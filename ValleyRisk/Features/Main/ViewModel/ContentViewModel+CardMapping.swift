@@ -10,7 +10,7 @@ import Foundation
 extension ContentViewModel {
     var waterLevelWindowMinutes: Int { DashboardSummaryMapper.waterLevelWindowMinutes }
 
-    /// 수집 결과를 표시 모델로 매핑해 화면 상태에 반영하고, 다음 실행을 위해 스냅샷으로 저장합니다.
+    /// 수집 결과를 표시 모델로 매핑해 화면 상태에 반영합니다.
     func applyDashboardMapping(
         valleys: [ValleyPoint],
         samples: [WeatherGridSample],
@@ -81,18 +81,23 @@ extension ContentViewModel {
                 ) ?? []
             }
         )
-        if let summary = dashboardSummary {
-            DashboardSnapshotStore.save(
-                DashboardSnapshot(
-                    savedAt: Date(),
-                    summary: summary,
-                    riskValleyCards: riskValleyCards,
-                    searchItems: searchItems,
-                    searchRegions: searchRegions,
-                    searchDetails: searchDetails
-                )
+    }
+
+    /// 화면 표시 모델과 계곡별 출력 원문이 모두 준비된 뒤 한 스냅샷으로 저장합니다.
+    func saveDashboardSnapshot() {
+        guard let summary = dashboardSummary else { return }
+
+        DashboardSnapshotStore.save(
+            DashboardSnapshot(
+                savedAt: Date(),
+                summary: summary,
+                riskValleyCards: riskValleyCards,
+                searchItems: searchItems,
+                searchRegions: searchRegions,
+                searchDetails: searchDetails,
+                valleyDetailTexts: valleyDetailTexts
             )
-        }
+        )
     }
 
     func remapRiskCards(userLocation: GeoCoordinate) {

@@ -11,34 +11,45 @@ import Combine
 @MainActor
 final class ChatbotViewModel: ObservableObject {
     @Published private(set) var snapshots: [RiskSnapshot]
-    @Published private(set) var step: ChatbotStep = .valleySelection
     @Published private(set) var selectedSnapshot: RiskSnapshot?
     @Published private(set) var messages: [ChatbotMessage] = []
     @Published var inputText = ""
-    @Published private(set) var isStreaming = false
+    @Published private(set) var isRequesting = false
     @Published var errorMessage: String?
 
-    private let staticAnswerProvider: ChatbotStaticAnswerProvider
-    private let streamAnswerProvider: ChatbotStreamAnswerProvider
-    private var conversationHistory: [GeminiConversationTurn] = []
-    private var streamTask: Task<Void, Never>?
+    @Published private(set) var valleyDetailTexts: [String: String]
+    private let chatService: GeminiChatService
+    private var requestTask: Task<Void, Never>?
+    private var activeRequestID: UUID?
 
     init(
         snapshots: [RiskSnapshot],
-        staticAnswerProvider: @escaping ChatbotStaticAnswerProvider,
-        streamAnswerProvider: @escaping ChatbotStreamAnswerProvider
+        valleyDetailTexts: [String: String],
+        chatService: GeminiChatService? = nil
     ) {
         self.snapshots = snapshots
-        self.staticAnswerProvider = staticAnswerProvider
-        self.streamAnswerProvider = streamAnswerProvider
+        self.valleyDetailTexts = valleyDetailTexts
+        self.chatService = chatService ?? GeminiChatService()
     }
 
     deinit {
-        streamTask?.cancel()
+        requestTask?.cancel()
     }
 
     var selectedValleyName: String? {
         selectedSnapshot?.valley.name
+    }
+
+    var isSelectedValleyDetailAvailable: Bool {
+        guard let selectedSnapshot else { return false }
+        return valleyDetailTexts[selectedSnapshot.valley.id] != nil
+    }
+
+    var canSend: Bool {
+        selectedSnapshot != nil
+            && isSelectedValleyDetailAvailable
+            && !isRequesting
+            && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func updateSnapshots(_ snapshots: [RiskSnapshot]) {
@@ -52,81 +63,48 @@ final class ChatbotViewModel: ObservableObject {
             return
         }
 
-        if updatedSnapshot.snapshotID != selectedSnapshot.snapshotID, isStreaming {
-            streamTask?.cancel()
-            streamTask = nil
-            isStreaming = false
-            if let index = messages.lastIndex(where: { $0.isStreaming }) {
-                messages.remove(at: index)
-            }
-            errorMessage = "안전 정보가 갱신되어 이전 답변 생성을 중단했습니다. 다시 질문해 주세요."
-        }
-
         self.selectedSnapshot = updatedSnapshot
     }
 
+    func updateValleyDetailTexts(_ valleyDetailTexts: [String: String]) {
+        self.valleyDetailTexts = valleyDetailTexts
+    }
+
     func selectValley(_ snapshot: RiskSnapshot) {
-        cancelStreaming()
+        cancelRequest()
         selectedSnapshot = snapshot
-        step = .quickQuestions
         messages = []
-        conversationHistory = []
         inputText = ""
         errorMessage = nil
     }
 
     func reset() {
-        cancelStreaming()
-        step = .valleySelection
+        cancelRequest()
         selectedSnapshot = nil
         messages = []
-        conversationHistory = []
         inputText = ""
         errorMessage = nil
     }
 
-    /// Gemini 호출 없이 RISK_SNAPSHOT을 기반으로 첫 답변을 생성합니다.
-    func selectQuickQuestion(_ question: StaticChatQuestion) {
-        guard let snapshot = selectedSnapshot, !isStreaming else { return }
+    func sendMessage() {
+        guard canSend, let selectedSnapshot else { return }
+        guard let valleyDetailText = valleyDetailTexts[selectedSnapshot.valley.id] else {
+            errorMessage = GeminiChatError.missingValleyDetail.localizedDescription
+            return
+        }
 
-        let questionText = question.title(for: snapshot.valley.name)
-        let answerText = staticAnswerProvider(question, snapshot)
-
-        messages.append(
-            ChatbotMessage(
-                role: .user,
-                text: questionText,
-                source: .staticRiskSnapshot
-            )
-        )
-        messages.append(
-            ChatbotMessage(
-                role: .assistant,
-                text: answerText,
-                source: .staticRiskSnapshot
-            )
-        )
-
-        conversationHistory.append(
-            GeminiConversationTurn(role: .user, text: questionText)
-        )
-        conversationHistory.append(
-            GeminiConversationTurn(role: .assistant, text: answerText)
-        )
-        step = .conversation
-    }
-
-    func sendFollowUp() {
-        let question = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !isStreaming, let snapshot = selectedSnapshot else { return }
-
+        let question = inputText
         inputText = ""
         errorMessage = nil
+
         messages.append(
             ChatbotMessage(
                 role: .user,
                 text: question,
-                source: .geminiRiskSnapshot
+                valleyContext: ChatbotValleyContext(
+                    id: selectedSnapshot.valley.id,
+                    name: selectedSnapshot.valley.name
+                )
             )
         )
 
@@ -136,99 +114,82 @@ final class ChatbotViewModel: ObservableObject {
                 id: assistantID,
                 role: .assistant,
                 text: "",
-                source: .geminiRiskSnapshot,
                 isStreaming: true
             )
         )
 
-        isStreaming = true
-        let history = conversationHistory
+        let requestID = UUID()
+        activeRequestID = requestID
+        isRequesting = true
 
-        streamTask = Task { [weak self] in
+        requestTask = Task { [weak self] in
             guard let self else { return }
 
             do {
-                let stream = try await self.streamAnswerProvider(question, snapshot, history)
-                for try await chunk in stream {
-                    try Task.checkCancellation()
-                    self.append(chunk: chunk, to: assistantID)
-                    try await Task.sleep(nanoseconds: 35_000_000)
+                let answer = try await self.chatService.answer(
+                    question: question,
+                    valleyDetailText: valleyDetailText
+                )
+                try Task.checkCancellation()
+                guard self.activeRequestID == requestID else { return }
+                guard self.selectedSnapshot?.valley.id == selectedSnapshot.valley.id else {
+                    throw CancellationError()
                 }
 
-                try Task.checkCancellation()
-                self.finishStreaming(
-                    assistantID: assistantID,
-                    question: question
-                )
+                self.finishRequest(assistantID: assistantID, answer: answer)
             } catch is CancellationError {
-                self.cancelledStreaming(assistantID: assistantID)
+                self.cancelledRequest(assistantID: assistantID, requestID: requestID)
             } catch {
-                self.failStreaming(
+                self.failRequest(
                     assistantID: assistantID,
+                    requestID: requestID,
                     message: error.localizedDescription
                 )
             }
         }
     }
 
-    func cancelStreaming() {
-        streamTask?.cancel()
-        streamTask = nil
+    func cancelRequest() {
+        activeRequestID = nil
+        requestTask?.cancel()
+        requestTask = nil
+        isRequesting = false
 
-        guard isStreaming else { return }
-        isStreaming = false
         if let index = messages.lastIndex(where: { $0.isStreaming }) {
+            messages.remove(at: index)
+        }
+    }
+}
+
+private extension ChatbotViewModel {
+    func finishRequest(assistantID: UUID, answer: String) {
+        if let index = messages.firstIndex(where: { $0.id == assistantID }) {
+            messages[index].text = answer
             messages[index].isStreaming = false
         }
+        activeRequestID = nil
+        requestTask = nil
+        isRequesting = false
     }
 
-    private func append(chunk: String, to assistantID: UUID) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
-        messages[index].text += chunk
-    }
-
-    private func finishStreaming(assistantID: UUID, question: String) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
-            return
+    func cancelledRequest(assistantID: UUID, requestID: UUID) {
+        guard activeRequestID == requestID else { return }
+        if let index = messages.firstIndex(where: { $0.id == assistantID }) {
+            messages.remove(at: index)
         }
-
-        messages[index].isStreaming = false
-        conversationHistory.append(
-            GeminiConversationTurn(role: .user, text: question)
-        )
-        conversationHistory.append(
-            GeminiConversationTurn(role: .assistant, text: messages[index].text)
-        )
-        isStreaming = false
-        streamTask = nil
+        activeRequestID = nil
+        requestTask = nil
+        isRequesting = false
     }
 
-    private func cancelledStreaming(assistantID: UUID) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
-            return
+    func failRequest(assistantID: UUID, requestID: UUID, message: String) {
+        guard activeRequestID == requestID else { return }
+        if let index = messages.firstIndex(where: { $0.id == assistantID }) {
+            messages.remove(at: index)
         }
-
-        messages[index].isStreaming = false
-        isStreaming = false
-        streamTask = nil
-    }
-
-    private func failStreaming(assistantID: UUID, message: String) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
-            errorMessage = message
-            return
-        }
-
-        // 오류가 난 스트림의 일부 문장은 완결된 안전 답변으로 남기지 않습니다.
-        messages.remove(at: index)
         errorMessage = message
-        isStreaming = false
-        streamTask = nil
+        activeRequestID = nil
+        requestTask = nil
+        isRequesting = false
     }
 }

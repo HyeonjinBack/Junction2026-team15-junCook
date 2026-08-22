@@ -13,6 +13,26 @@ nonisolated struct DashboardSnapshot: Codable {
     let searchItems: [ValleyListItemDisplay]
     let searchRegions: [String]
     let searchDetails: [String: ValleyDetailDisplay]
+    /// 계곡 고유 ID를 키로 한 `printValleyDetails` 출력 원문입니다.
+    let valleyDetailTexts: [String: String]?
+
+    init(
+        savedAt: Date,
+        summary: DashboardSummaryDisplay,
+        riskValleyCards: [RiskValleyCardDisplay],
+        searchItems: [ValleyListItemDisplay],
+        searchRegions: [String],
+        searchDetails: [String: ValleyDetailDisplay],
+        valleyDetailTexts: [String: String]? = nil
+    ) {
+        self.savedAt = savedAt
+        self.summary = summary
+        self.riskValleyCards = riskValleyCards
+        self.searchItems = searchItems
+        self.searchRegions = searchRegions
+        self.searchDetails = searchDetails
+        self.valleyDetailTexts = valleyDetailTexts
+    }
 }
 
 /// 대시보드 스냅샷을 caches 디렉터리 JSON으로 저장/로드합니다. (stale-while-revalidate)

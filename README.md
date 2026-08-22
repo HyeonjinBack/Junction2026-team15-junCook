@@ -1,16 +1,9 @@
 # ValleyRisk
 
-## Gemini 로컬 설정
+## Gemini 연동 상태
 
-Gemini 챗봇은 `gemini-3.6-flash`와 Interactions API를 사용합니다. Git에서 제외된
-`Config/Secrets.xcconfig`에 아래 값을 추가한 뒤 빌드합니다.
-
-```text
-GEMINI_API_KEY = 발급받은_API_KEY
-```
-
-현재 직접 호출 구조는 개발 검증용입니다. 배포 버전에서는 앱 번들에서 키를 추출할 수
-있으므로, 백엔드 프록시에서 Gemini API를 호출하는 구조로 전환해야 합니다.
+챗봇에서 계곡을 먼저 선택한 뒤, 대시보드의 `printValleyDetails` 계곡별 출력 원문과
+사용자 질문을 Gemini Interactions API에 전달합니다. 별도의 질문 라우팅이나 원문 재가공은 하지 않습니다.
 
 ## Git Convention
 

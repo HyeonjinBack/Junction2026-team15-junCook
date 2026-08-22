@@ -100,13 +100,14 @@ extension ContentViewModel {
         print("==========================================")
     }
 
+    @discardableResult
     func printValleyDetails(
         samples: [WeatherGridSample],
         water: RegionWaterLevelSummary?,
         rain: RegionRainfallSummary?,
         depth: RegionWaterPlaySummary?,
         floodStatuses: [String: FloodForecastStatus]?
-    ) {
+    ) -> [String: String] {
         let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { result, match in
             result[match.valleyName] = match
         }
@@ -117,28 +118,26 @@ extension ContentViewModel {
             result[match.valleyName] = match
         }
 
+        var detailTexts: [String: String] = [:]
         print("\n---------- 계곡별 상세 ----------")
         for (index, sample) in samples.enumerated() {
-            print(
-                """
-
-                [\(index + 1)] \(sample.valleyName) (격자 \(sample.gridX),\(sample.gridY))
-                기온 \(number(sample.temperature, unit: "℃")) | \
-                풍속 \(number(sample.windSpeed, unit: "m/s")) | \
-                강수형태 \(sample.precipitationType?.label ?? "값 없음")
-                """
-            )
+            var lines = [
+                "[\(index + 1)] \(sample.valleyName) (격자 \(sample.gridX),\(sample.gridY))",
+                "기온 \(number(sample.temperature, unit: "℃")) | " +
+                    "풍속 \(number(sample.windSpeed, unit: "m/s")) | " +
+                    "강수형태 \(sample.precipitationType?.label ?? "값 없음")"
+            ]
 
             if let match = waterByValley[sample.valleyName] {
                 let ratio = match.attentionRatio.map { "주의수위 대비 \(Int(($0 * 100).rounded()))%" }
                     ?? "기준수위 미설정"
                 let observed = match.observedAt.map { " | \(clockTime($0)) 관측" } ?? ""
-                print(
+                lines.append(
                     "수위 \(number(match.waterLevel, unit: "m", fractionDigits: 2)) " +
                     "\(changeMark(match.change)) | \(ratio) | " +
                     "\(match.stationName) \(number(match.distance, unit: "km"))\(observed)"
                 )
-                print(
+                lines.append(
                     "  유량 \(number(match.flowRate, unit: "㎥/s", fractionDigits: 2)) | " +
                     "관측 \(match.changeSampleCount)건 | 기준수위 \(warningLevelLine(match))"
                 )
@@ -147,10 +146,10 @@ extension ContentViewModel {
                 if let status = floodStatuses?[match.stationCode], status.isActive {
                     let forecast = status.forecastAt.map { " | \(clockTime($0)) 도달예상" } ?? ""
                     let river = status.riverName.map { " | \($0)" } ?? ""
-                    print("  ⚠ 홍수예보 \(status.kind)\(river)\(forecast)")
+                    lines.append("  ⚠ 홍수예보 \(status.kind)\(river)\(forecast)")
                 }
             } else {
-                print("수위 반경 밖")
+                lines.append("수위 반경 밖")
             }
 
             if let match = rainByValley[sample.valleyName] {
@@ -158,13 +157,13 @@ extension ContentViewModel {
                 let accumulated = match.accumulated
                     .map { String(format: "%.1fmm", $0) } ?? "미관측"
                 let observed = match.observedAt.map { " | \(clockTime($0)) 관측" } ?? ""
-                print(
+                lines.append(
                     "강수 10분 \(number(match.latestRainfall, unit: "mm")) / " +
                     "\(waterLevelWindowMinutes)분 누적 \(accumulated) (\(match.sampleCount)건) | " +
                     "\(match.stationName) \(number(match.distance, unit: "km"))\(observed)"
                 )
             } else {
-                print("강수 반경 밖")
+                lines.append("강수 반경 밖")
             }
 
             if let match = depthByValley[sample.valleyName] {
@@ -175,17 +174,22 @@ extension ContentViewModel {
                 .compactMap { $0 }
                 .joined(separator: " · ")
 
-                print(
+                lines.append(
                     "수심 얕은 곳 \(number(match.averageDepth, unit: "m")) / " +
                     "깊은 곳 \(number(match.maximumDepth, unit: "m"))" +
                     (flags.isEmpty ? "" : " | \(flags)") +
                     " | \(match.areaName) \(number(match.distance, unit: "km"))"
                 )
             } else {
-                print("수심 반경 밖")
+                lines.append("수심 반경 밖")
             }
+
+            let detailText = lines.joined(separator: "\n")
+            detailTexts[sample.valleyID ?? sample.valleyName] = detailText
+            print("\n\(detailText)")
         }
         print("--------------------------------")
+        return detailTexts
     }
 
     private func readableTime(_ time: KMARequestTime) -> String {

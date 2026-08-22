@@ -25,8 +25,6 @@ struct ContentView: View {
     /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
     @State private var isKeyboardVisible = false
 
-    private let geminiRiskChatService = GeminiRiskChatService()
-
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             TabView(selection: $selectedTab) {
@@ -88,21 +86,19 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-
-            if isChatbotPresented, let chatbotViewModel {
-                Color.black.opacity(0.12)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        closeChatbot()
-                    }
-
+        }
+        .fullScreenCover(
+            isPresented: $isChatbotPresented,
+            onDismiss: {
+                chatbotViewModel = nil
+            }
+        ) {
+            if let chatbotViewModel {
                 ChatbotView(
                     viewModel: chatbotViewModel,
+                    valleyRegionLabels: chatbotValleyRegionLabels,
                     onClose: closeChatbot
                 )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 88)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             // 스플래시는 모든 화면 위를 덮고, 끝나면 바로 홈이 나타납니다.
@@ -113,16 +109,18 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isChatbotPresented)
         .task {
             guard Self.isAPIFetchEnabled else { return }
 
-            // 챗봇이 쓰는 riskSnapshots는 계곡 목록 조회에서 만들어지므로 둘 다 필요합니다.
+            // 챗봇 계곡 목록의 riskSnapshots는 계곡 목록 조회에서 만들어지므로 둘 다 필요합니다.
             await viewModel.fetchGyeongbukValleys()
             await viewModel.fetchGyeongbukSummary()
         }
         .onChange(of: viewModel.riskSnapshots) { _, snapshots in
             chatbotViewModel?.updateSnapshots(snapshots)
+        }
+        .onChange(of: viewModel.valleyDetailTexts) { _, detailTexts in
+            chatbotViewModel?.updateValleyDetailTexts(detailTexts)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = true }
@@ -135,19 +133,7 @@ struct ContentView: View {
     private func openChatbot() {
         let chatViewModel = ChatbotViewModel(
             snapshots: viewModel.riskSnapshots,
-            staticAnswerProvider: { question, snapshot in
-                RiskSnapshotStaticAnswerBuilder.answer(
-                    for: question,
-                    snapshot: snapshot
-                )
-            },
-            streamAnswerProvider: { question, snapshot, history in
-                try await geminiRiskChatService.validatedAnswerStream(
-                    question: question,
-                    snapshot: snapshot,
-                    conversationHistory: history
-                )
-            }
+            valleyDetailTexts: viewModel.valleyDetailTexts
         )
 
         chatbotViewModel = chatViewModel
@@ -155,9 +141,17 @@ struct ContentView: View {
     }
 
     private func closeChatbot() {
-        chatbotViewModel?.cancelStreaming()
+        chatbotViewModel?.cancelRequest()
         isChatbotPresented = false
-        chatbotViewModel = nil
+    }
+
+    private var chatbotValleyRegionLabels: [String: String] {
+        viewModel.searchItems.reduce(into: [:]) { labels, item in
+            let addressParts = item.address.split(separator: " ")
+            labels[item.name] = addressParts.count > 1
+                ? String(addressParts[1])
+                : item.region
+        }
     }
 }
 

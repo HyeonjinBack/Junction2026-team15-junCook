@@ -22,7 +22,6 @@ nonisolated struct GeminiEndpoint: Requestable {
     let headers: [String: String]
 
     private static let interactionPath = "/v1/interactions"
-    private static let streamingPath = "/v1beta/interactions"
 
     private init(
         path: String,
@@ -36,8 +35,9 @@ nonisolated struct GeminiEndpoint: Requestable {
         self.headers = headers
     }
 
-    static func interaction(
-        body: GeminiInteractionRequestDTO,
+    /// 프롬프트 구성과 독립적인 Interactions API 요청입니다.
+    static func interaction<Body: Encodable>(
+        body: Body,
         apiKey: String? = AppConfiguration.geminiAPIKey
     ) throws -> GeminiEndpoint {
         guard
@@ -55,30 +55,4 @@ nonisolated struct GeminiEndpoint: Requestable {
         )
     }
 
-    /// SSE 스트리밍 요청입니다. 최신 Interactions API의 SSE 응답을 명시적으로
-    /// 선택하기 위해 `?alt=sse`를 사용합니다.
-    static func streamingInteraction(
-        body: GeminiInteractionRequestDTO,
-        apiKey: String? = AppConfiguration.geminiAPIKey
-    ) throws -> GeminiEndpoint {
-        guard
-            let apiKey,
-            !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            throw NetworkError.invalidAPIKey
-        }
-
-        return GeminiEndpoint(
-            path: streamingPath,
-            queryParameters: GeminiSSEQuery.altSSE,
-            bodyParameters: body,
-            headers: ["x-goog-api-key": apiKey]
-        )
-    }
-}
-
-nonisolated struct GeminiSSEQuery: Encodable {
-    let alt: String
-
-    static let altSSE = GeminiSSEQuery(alt: "sse")
 }
