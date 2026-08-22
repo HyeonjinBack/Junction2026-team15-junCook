@@ -7,16 +7,14 @@
 
 import Foundation
 
-/// Gemini에 전달할 수 있는 계곡 후보입니다. 수치나 위치 정보는 포함하지 않습니다.
+/// Gemini가 사용자 질문 속 계곡 이름을 후보와 연결할 때 사용하는 최소 식별 정보입니다.
 nonisolated struct GeminiRiskValleyCandidateDTO: Codable, Equatable, Sendable {
     let id: String
     let name: String
 }
 
-/// 질문 매칭 요청에 허용되는 입력입니다.
-///
-/// 이 DTO에는 RISK_SNAPSHOT 또는 기상·수위·위험등급 필드가 의도적으로 존재하지
-/// 않습니다. Gemini의 역할은 질문을 계곡과 의도 enum에 매칭하는 것뿐입니다.
+/// 사용자 질문을 계곡 후보에 연결하기 위한 라우팅 전용 입력입니다.
+/// 기상·수문 값은 포함하지 않습니다.
 nonisolated struct GeminiRiskQuestionMatchInputDTO: Codable, Equatable, Sendable {
     let userQuestion: String
     let selectedValley: GeminiRiskValleyCandidateDTO?
@@ -31,8 +29,14 @@ nonisolated struct GeminiRiskQuestionMatchInputDTO: Codable, Equatable, Sendable
     }
 }
 
-/// 질문 매칭 API의 구조화 응답입니다.
+/// 계곡 이름 라우팅 API의 구조화 응답입니다.
 nonisolated struct GeminiRiskQuestionMatchDTO: Decodable, Equatable, Sendable {
+    enum Scope: String, Codable, CaseIterable, Sendable {
+        case inDomain = "in_domain"
+        case outOfScope = "out_of_scope"
+    }
+
+    let scope: Scope?
     let matchedValleyID: String?
     let intents: [RiskQuestionIntent]
     let confidence: Confidence
@@ -46,6 +50,7 @@ nonisolated struct GeminiRiskQuestionMatchDTO: Decodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case scope
         case matchedValleyID = "matched_valley_id"
         case intents
         case confidence
@@ -53,16 +58,18 @@ nonisolated struct GeminiRiskQuestionMatchDTO: Decodable, Equatable, Sendable {
         case clarificationReason = "clarification_reason"
     }
 
-    /// 기존 정적 RISK_SNAPSHOT 조회 계층에서 사용할 수 있는 도메인 매치입니다.
-    /// 계곡이 확정되지 않았거나 추가 확인이 필요한 경우에는 생성하지 않습니다.
     var domainMatch: RiskQuestionMatch? {
-        guard let matchedValleyID, !needsClarification else { return nil }
+        guard scope == .inDomain, let matchedValleyID, !needsClarification else {
+            return nil
+        }
+
         let mappedConfidence: Double
         switch confidence {
         case .high: mappedConfidence = 1.0
         case .medium: mappedConfidence = 0.6
         case .low: mappedConfidence = 0.2
         }
+
         return RiskQuestionMatch(
             valleyID: matchedValleyID,
             intents: intents,
@@ -71,7 +78,7 @@ nonisolated struct GeminiRiskQuestionMatchDTO: Decodable, Equatable, Sendable {
     }
 }
 
-/// Interactions API에 보내는 질문 매칭 요청입니다.
+/// Interactions API에 보내는 계곡 라우팅 요청입니다.
 nonisolated struct GeminiRiskQuestionMatchRequestDTO: Encodable, Sendable {
     let model: String
     let systemInstruction: String
@@ -80,11 +87,14 @@ nonisolated struct GeminiRiskQuestionMatchRequestDTO: Encodable, Sendable {
     let responseFormat: ResponseFormat
     let store: Bool
 
-    init(input: String) {
+    init(
+        input: String,
+        systemInstruction: String = GeminiRiskQuestionPrompt.routingInstruction
+    ) {
         model = GeminiEndpoint.model
-        systemInstruction = GeminiRiskQuestionPrompt.systemInstruction
+        self.systemInstruction = systemInstruction
         self.input = input
-        generationConfig = GenerationConfig(thinkingLevel: "low", maxOutputTokens: 160)
+        generationConfig = GenerationConfig(thinkingLevel: "low", maxOutputTokens: 192)
         responseFormat = .riskQuestionMatch
         store = false
     }
@@ -125,6 +135,10 @@ nonisolated struct GeminiRiskQuestionMatchRequestDTO: Encodable, Sendable {
             schema: Schema(
                 type: "object",
                 properties: [
+                    "scope": Property(
+                        type: .string,
+                        enumValues: GeminiRiskQuestionMatchDTO.Scope.allCases.map(\.rawValue)
+                    ),
                     "matched_valley_id": Property(type: .stringOrNull),
                     "intents": Property(
                         type: .array,
@@ -141,6 +155,7 @@ nonisolated struct GeminiRiskQuestionMatchRequestDTO: Encodable, Sendable {
                     "clarification_reason": Property(type: .stringOrNull)
                 ],
                 required: [
+                    "scope",
                     "matched_valley_id",
                     "intents",
                     "confidence",

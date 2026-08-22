@@ -32,8 +32,8 @@ extension GeminiRiskQuestionMatchingError: LocalizedError {
     }
 }
 
-/// 로컬에서 확정하지 못한 계곡/질문 의도만 Gemini가 안전하게 매칭하는 서비스입니다.
-/// RISK_SNAPSHOT은 이 서비스의 입력에 포함되지 않습니다.
+/// 계곡을 선택하지 않은 자유 질문의 이름·오타만 후보 ID로 라우팅합니다.
+/// 기상·수문 메타데이터나 사용자에게 보일 답변은 이 서비스에 전달하지 않습니다.
 final class GeminiRiskQuestionMatchingService {
     typealias RequestHandler = @MainActor (URLRequest) async throws -> GeminiInteractionResponseDTO
 
@@ -76,6 +76,21 @@ final class GeminiRiskQuestionMatchingService {
             candidates: candidates,
             previousIntents: previousIntents
         )
+
+#if DEBUG
+        print("""
+
+        ===== Gemini 계곡 라우팅 프롬프트 =====
+        [system_instruction]
+        \(GeminiRiskQuestionPrompt.routingInstruction)
+
+        [input]
+        \(input)
+        ==================================
+
+        """)
+#endif
+
         let body = GeminiRiskQuestionMatchRequestDTO(input: input)
         let endpoint = try GeminiEndpoint.interaction(
             body: body,
@@ -119,14 +134,23 @@ final class GeminiRiskQuestionMatchingService {
         guard match.intents.allSatisfy({ allowedIntents.contains($0) }) else {
             throw GeminiRiskQuestionMatchingError.invalidIntent("unknown")
         }
+        guard let scope = match.scope else {
+            throw GeminiRiskQuestionMatchingError.invalidStructuredOutput
+        }
+        if scope == .outOfScope {
+            guard match.matchedValleyID == nil else {
+                throw GeminiRiskQuestionMatchingError.invalidStructuredOutput
+            }
+            return match
+        }
         if match.needsClarification && (match.clarificationReason?.isEmpty ?? true) {
             throw GeminiRiskQuestionMatchingError.clarificationRequired
         }
         if !match.needsClarification {
-            guard match.matchedValleyID != nil, !match.intents.isEmpty else {
+            guard match.matchedValleyID != nil else {
                 throw GeminiRiskQuestionMatchingError.invalidStructuredOutput
             }
-            guard match.confidence == .high else {
+            guard selectedValley != nil || match.confidence == .high else {
                 throw GeminiRiskQuestionMatchingError.clarificationRequired
             }
         }

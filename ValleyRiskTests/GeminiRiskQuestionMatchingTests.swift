@@ -44,7 +44,7 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
         XCTAssertEqual(json["store"] as? Bool, false)
         let config = try XCTUnwrap(json["generation_config"] as? [String: Any])
         XCTAssertEqual(config["thinking_level"] as? String, "low")
-        XCTAssertEqual(config["max_output_tokens"] as? Int, 160)
+        XCTAssertEqual(config["max_output_tokens"] as? Int, 192)
         let format = try XCTUnwrap(json["response_format"] as? [String: Any])
         XCTAssertEqual(format["type"] as? String, "text")
         XCTAssertEqual(format["mime_type"] as? String, "application/json")
@@ -52,14 +52,20 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
         let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
         let intents = try XCTUnwrap(properties["intents"] as? [String: Any])
         XCTAssertEqual(intents["type"] as? String, "array")
+        let intentItems = try XCTUnwrap(intents["items"] as? [String: Any])
+        let intentValues = try XCTUnwrap(intentItems["enum"] as? [String])
+        XCTAssertTrue(intentValues.contains("visitorSuitability"))
         XCTAssertTrue(
             (json["system_instruction"] as? String)?.contains("수위") == true
+        )
+        XCTAssertTrue(
+            (json["system_instruction"] as? String)?.contains("계곡 방문") == true
         )
     }
 
     func testServiceValidatesAndReturnsQuestionMatch() async throws {
         let response = try decodeResponse(output: """
-        {"matched_valley_id":"v-1","intents":["actualDepth"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
+        {"scope":"in_domain","matched_valley_id":"v-1","intents":["actualDepth"],"confidence":"high","needs_clarification":false,"clarification_reason":null}
         """)
         var capturedRequest: URLRequest?
         let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { request in
@@ -83,7 +89,7 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
 
     func testServiceRejectsValleyOutsideCandidates() async throws {
         let response = try decodeResponse(output: """
-        {"matched_valley_id":"not-allowed","intents":[],"confidence":"low","needs_clarification":false,"clarification_reason":null}
+        {"scope":"in_domain","matched_valley_id":"not-allowed","intents":[],"confidence":"low","needs_clarification":false,"clarification_reason":null}
         """)
         let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in response }
 
@@ -102,7 +108,7 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
 
     func testClarificationRequiresReason() async throws {
         let response = try decodeResponse(output: """
-        {"matched_valley_id":null,"intents":[],"confidence":"low","needs_clarification":true,"clarification_reason":null}
+        {"scope":"in_domain","matched_valley_id":null,"intents":[],"confidence":"low","needs_clarification":true,"clarification_reason":null}
         """)
         let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in response }
 
@@ -121,7 +127,7 @@ final class GeminiRiskQuestionMatchingTests: XCTestCase {
 
     func testMediumConfidenceRequiresClarification() async throws {
         let response = try decodeResponse(output: """
-        {"matched_valley_id":"v-1","intents":["actualDepth"],"confidence":"medium","needs_clarification":false,"clarification_reason":null}
+        {"scope":"in_domain","matched_valley_id":"v-1","intents":["actualDepth"],"confidence":"medium","needs_clarification":false,"clarification_reason":null}
         """)
         let service = GeminiRiskQuestionMatchingService(apiKey: "test-key") { _ in response }
 
