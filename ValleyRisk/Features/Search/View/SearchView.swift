@@ -15,8 +15,7 @@ struct SearchView: View {
 
     @State private var selectedRegion = SearchListFilter.allRegions
     @State private var sortAscending = false
-    @State private var isSearchPresented = false
-    @State private var navigationPath: [ValleyListItemDisplay] = []
+    @State private var navigationPath: [SearchRoute] = []
 
     private var filteredItems: [ValleyListItemDisplay] {
         SearchListFilter.apply(
@@ -35,7 +34,7 @@ struct SearchView: View {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 12) {
                         ForEach(filteredItems) { item in
-                            NavigationLink(value: item) {
+                            NavigationLink(value: SearchRoute.detail(item)) {
                                 ValleyListRow(item: item)
                             }
                             .buttonStyle(.plain)
@@ -51,11 +50,13 @@ struct SearchView: View {
                 LinearGradient(colors: [.white, .appBg], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea()
             )
-            .navigationDestination(for: ValleyListItemDisplay.self) { item in
-                ValleyDetailView(detail: detailProvider(item))
-            }
-            .navigationDestination(isPresented: $isSearchPresented) {
-                ValleySearchInputView(items: items)
+            .navigationDestination(for: SearchRoute.self) { route in
+                switch route {
+                case .detail(let item):
+                    ValleyDetailView(detail: detailProvider(item))
+                case .searchInput:
+                    ValleySearchInputView(items: items)
+                }
             }
         }
     }
@@ -90,7 +91,7 @@ struct SearchView: View {
             .padding(.top, 16)
 
             ValleySearchBarButton {
-                isSearchPresented = true
+                navigationPath.append(.searchInput)
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)

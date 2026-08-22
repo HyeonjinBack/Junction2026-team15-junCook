@@ -32,7 +32,7 @@ struct ValleySearchInputView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 0) {
                     ForEach(results) { item in
-                        NavigationLink(value: item) {
+                        NavigationLink(value: SearchRoute.detail(item)) {
                             resultRow(item)
                         }
                         .buttonStyle(.plain)
@@ -108,6 +108,7 @@ struct ValleySearchInputView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.appGray200)
