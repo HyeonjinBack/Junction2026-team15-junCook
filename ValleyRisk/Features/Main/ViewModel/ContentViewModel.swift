@@ -38,24 +38,20 @@ final class ContentViewModel: ObservableObject {
     private lazy var rescueFacilityStore = RescueFacilityStore.loadFromBundle()
     /// 소방서·119안전센터 좌표 번들 데이터입니다. "인근 구조 인력"에 씁니다.
     private lazy var fireStationStore = RescueFacilityStore.loadFromBundle(resource: "FireStations")
-    /// 구조 인력(안전센터)은 출동 거리를 고려해 구조함보다 넓은 반경을 씁니다. 단위는 km입니다.
-    ///
-    /// 2026-08-23 실측: 전국 소방서·안전센터 1,216곳 기준 20km면 19개 계곡 전부 커버됩니다.
-    private static let rescuerRadiusKilometers: Double = 20
 
     /// 카드·리스트 태그를 우선순위대로 만들고, 칩 줄 폭을 넘지 않게 앞의 두 개만 남깁니다.
     private func facilityTags(near coordinate: GeoCoordinate) -> [String] {
         var tags: [String] = []
 
         if let rescue = rescueFacilityStore,
-           !rescue.coordinates(near: coordinate, category: "인명구조함").isEmpty {
+           !rescue.coordinates(near: coordinate, category: RescueFacilityStore.rescueBoxCategory).isEmpty {
             tags.append("인명 구조함")
         }
         if let fire = fireStationStore,
            !fire.coordinates(
                near: coordinate,
                category: nil,
-               radiusKilometers: Self.rescuerRadiusKilometers
+               radiusKilometers: RescueFacilityStore.rescuerRadiusKilometers
            ).isEmpty {
             tags.append("인근 구조 인력")
         }
@@ -201,12 +197,6 @@ final class ContentViewModel: ObservableObject {
                     && $0.longitude != nil
             }
 
-            printValleys(valleys, totalCount: dto.response.body.totalCount)
-
-            if let valley = valleys.first {
-                await printWeatherSources(for: valley)
-                await printHydrologySources(for: valley)
-            }
         } catch let networkError as NetworkError {
             valleyLoadErrorMessage = "계곡 목록을 불러오지 못했습니다."
             print("[TourAPI] 경상북도 계곡 조회 실패: \(networkError.log())")
@@ -214,64 +204,6 @@ final class ContentViewModel: ObservableObject {
             valleyLoadErrorMessage = "계곡 목록을 불러오지 못했습니다."
             print("[TourAPI] 경상북도 계곡 조회 실패: \(error.localizedDescription)")
         }
-    }
-
-    private func printValleys(
-        _ valleys: [TourAPIValleyResponseDTO.Valley],
-        totalCount: Int
-    ) {
-        print("========== 경상북도 계곡 목록 ==========")
-        print("전체 결과: \(totalCount)개 / 현재 페이지: \(valleys.count)개")
-
-        for (index, valley) in valleys.enumerated() {
-            let title = valley.title ?? "이름 없음"
-            let address = valley.address ?? "주소 없음"
-            let latitude = valley.latitude.map { String($0) } ?? "위도 없음"
-            let longitude = valley.longitude.map { String($0) } ?? "경도 없음"
-
-            print(
-                """
-
-                [\(index + 1)] \(title)
-                주소: \(address)
-                위도: \(latitude)
-                경도: \(longitude)
-                콘텐츠 ID: \(valley.contentId ?? "없음")
-                """
-            )
-        }
-
-        print("======================================")
-    }
-
-    private func printWeatherSources(for valley: TourAPIValleyResponseDTO.Valley) async {
-        guard
-            let latitude = valley.latitude,
-            let longitude = valley.longitude
-        else {
-            print("[기상 API] 기준 계곡의 위도·경도가 없어 조회를 건너뜁니다.")
-            return
-        }
-
-        print("\n========== 기상 API 연동 확인 ==========")
-        print("기준 계곡: \(valley.title ?? "이름 없음")")
-        print("좌표: \(latitude), \(longitude)")
-
-        guard let grid = await fetchKMAHubGrid(
-            latitude: latitude,
-            longitude: longitude
-        ) else {
-            print("기상 격자를 확인하지 못해 지점별 기상 조회를 중단합니다.")
-            print("======================================")
-            return
-        }
-
-        print("기상 격자: nx=\(grid.gridX), ny=\(grid.gridY)")
-
-        await printForecastPortalData(gridX: grid.gridX, gridY: grid.gridY)
-        await printTenMinuteHubData(gridX: grid.gridX, gridY: grid.gridY)
-        await printRadarMetadata()
-        print("======================================")
     }
 
     private func fetchKMAHubGrid(
@@ -442,53 +374,6 @@ final class ContentViewModel: ObservableObject {
                 print("[기상청 APIHub 레이더 \(product.rawValue)] 조회 실패: \(error.localizedDescription)")
             }
         }
-    }
-
-    private func printGyeongbukWarnings() async {
-        do {
-            let endpoint = try KMAAPIHubEndpoint.weatherWarnings()
-            let text = try await networkClient.requestText(for: endpoint.makeURLrequest())
-            let dto = KMAWeatherWarningDTO(text: text)
-
-            print("\n[기상청 APIHub 경상북도 기상특보]")
-            if dto.gyeongbukWarnings.isEmpty {
-                print("현재 발효 중인 경상북도 특보 없음")
-            } else {
-                for warning in dto.gyeongbukWarnings {
-                    print(
-                        "\(warning.regionName) | 종류=\(warning.warningType) " +
-                        "수준=\(warning.level) 명령=\(warning.command) " +
-                        "발효=\(warning.effectiveAt)"
-                    )
-                }
-            }
-        } catch let networkError as NetworkError {
-            print("[기상청 APIHub 경상북도 기상특보] 조회 실패: \(networkError.log())")
-        } catch {
-            print("[기상청 APIHub 경상북도 기상특보] 조회 실패: \(error.localizedDescription)")
-        }
-    }
-
-    // MARK: - 수문 자료 (한강홍수통제소 표준수문DB)
-
-    private func printHydrologySources(for valley: TourAPIValleyResponseDTO.Valley) async {
-        guard
-            let latitude = valley.latitude,
-            let longitude = valley.longitude
-        else {
-            print("[수문 API] 기준 계곡의 위도·경도가 없어 조회를 건너뜁니다.")
-            return
-        }
-
-        let coordinate = GeoCoordinate(latitude: latitude, longitude: longitude)
-
-        print("\n========== 수문 API 연동 확인 ==========")
-        print("기준 계곡: \(valley.title ?? "이름 없음")")
-
-        await printNearestWaterLevel(for: coordinate)
-        await printNearestRainfall(for: coordinate)
-        await printFloodForecasts()
-        print("======================================")
     }
 
     private func printNearestWaterLevel(for coordinate: GeoCoordinate) async {
@@ -758,8 +643,8 @@ final class ContentViewModel: ObservableObject {
 // MARK: - 경상북도 전체 요약
 
 extension ContentViewModel {
-    /// 수위 변화량을 볼 구간입니다. 단위는 분입니다.
-    private var waterLevelWindowMinutes: Int { 60 }
+    /// 수위 변화량을 볼 구간입니다. 표기와 함께 매퍼 상수를 공유합니다.
+    private var waterLevelWindowMinutes: Int { DashboardSummaryMapper.waterLevelWindowMinutes }
 
     /// 경상북도 계곡 전체의 기온·풍속·강수형태·수위를 한 번에 집계해 로그로 남깁니다.
     func fetchGyeongbukSummary() async {
@@ -866,7 +751,7 @@ extension ContentViewModel {
                 store?.coordinates(
                     near: coordinate,
                     category: nil,
-                    radiusKilometers: Self.rescuerRadiusKilometers
+                    radiusKilometers: RescueFacilityStore.rescuerRadiusKilometers
                 ) ?? []
             }
         )
