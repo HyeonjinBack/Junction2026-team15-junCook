@@ -24,11 +24,18 @@ final class ValleyRiskUITests: XCTestCase {
 
     @MainActor
     func testExample() throws {
-        // UI tests must launch the application that they test.
         let app = XCUIApplication()
         app.launch()
 
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        let floatingButton = app.buttons["chatbot-floating-button"]
+        XCTAssertTrue(floatingButton.waitForExistence(timeout: 5))
+
+        floatingButton.tap()
+
+        XCTAssertTrue(
+            app.buttons["chatbot-close-button"].waitForExistence(timeout: 3),
+            "플로팅 버튼을 누르면 챗봇 화면이 표시되어야 합니다."
+        )
     }
 
     @MainActor
