@@ -274,18 +274,24 @@ private extension ChatbotView {
                     isInputFocused = false
                     viewModel.reset()
                 } label: {
-                    Text(valleyName)
-                        .font(.pretendard(.semiBold, size: 15))
-                        .foregroundStyle(Color.appBlue)
-                        .lineLimit(1)
-                        .padding(.horizontal, 13)
-                        .frame(height: 34)
-                        .background(Color.appBlue10, in: Capsule())
+                    HStack(spacing: 7) {
+                        Text(valleyName)
+                            .font(.pretendard(.semiBold, size: 15))
+                            .lineLimit(1)
+
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Color.appBlue)
+                    .padding(.horizontal, 13)
+                    .frame(height: 34)
+                    .background(Color.appBlue10, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chatbot-selected-valley-chip")
-                .accessibilityLabel("선택된 계곡, \(valleyName)")
-                .accessibilityHint("두 번 탭하면 다른 계곡을 선택합니다")
+                .accessibilityLabel("선택된 계곡 \(valleyName), 선택 해제")
+                .accessibilityHint("두 번 탭하면 계곡 선택을 해제합니다")
             }
 
             TextField(composerPlaceholder, text: $viewModel.inputText)
