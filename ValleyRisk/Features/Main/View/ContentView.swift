@@ -41,7 +41,9 @@ struct ContentView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isChatbotPresented)
         .task {
+            // 챗봇이 쓰는 riskSnapshots는 계곡 목록 조회에서 만들어지므로 둘 다 필요합니다.
             await viewModel.fetchGyeongbukValleys()
+            await viewModel.fetchGyeongbukSummary()
         }
         .onChange(of: viewModel.riskSnapshots) { _, snapshots in
             chatbotViewModel?.updateSnapshots(snapshots)

@@ -225,10 +225,47 @@ nonisolated struct BoObservationDTO: Decodable, Equatable {
 
 /// 홍수예보 발령 정보입니다.
 ///
-/// 발령이 없는 동안에는 API가 `990`만 돌려주어 실제 필드 구성을 확인할 수 없었습니다.
-/// 스키마를 넘겨짚지 않고 내려온 필드를 그대로 담아 둡니다.
+/// 발령이 없는 동안에는 API가 `990`만 돌려주므로, 필드 구성은 과거 발령일을 지정해
+/// 조회한 응답(2026-07-19 경상북도)에서 확인했습니다.
+/// 그래도 스키마를 고정하지 않고 내려온 필드를 그대로 담아 둡니다.
+/// 발령이 드물어 형식이 바뀌어도 알아채기 어렵기 때문입니다.
 nonisolated struct FloodForecastDTO: Decodable, Equatable {
     let fields: [String: String]
+
+    /// 관측소 코드입니다. 수위관측소 제원의 `wlobscd`와 같은 체계입니다.
+    var stationCode: String? {
+        value(for: "sttnm")
+    }
+
+    var stationName: String? {
+        value(for: "obsnm")
+    }
+
+    /// 하천명입니다.
+    var riverName: String? {
+        value(for: "rvrnm")
+    }
+
+    /// `홍수주의보 발령`, `홍수경보 해제` 같은 예보 종류입니다.
+    var kind: String? {
+        value(for: "kind")
+    }
+
+    /// 발표일시입니다. `yyyyMMddHHmm` 형식입니다.
+    var announcedAt: String? {
+        value(for: "ancdt")
+    }
+
+    /// 수위 도달 예상일시입니다. `yyyyMMddHHmm` 형식입니다.
+    var forecastAt: String? {
+        value(for: "fctdt")
+    }
+
+    /// 값이 비어 있는 필드가 흔해 빈 문자열은 값 없음으로 봅니다.
+    private func value(for key: String) -> String? {
+        guard let value = fields[key], !value.isEmpty else { return nil }
+        return value
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: DynamicCodingKey.self)
