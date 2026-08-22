@@ -14,14 +14,15 @@ enum ChatbotMessageRole: String, Sendable {
 
 enum ChatbotMessageSource: String, Sendable {
     case staticRiskSnapshot
-    case geminiRiskSnapshot
+    case localRiskSnapshot
+    case geminiMatchedRiskSnapshot
 }
 
 struct ChatbotMessage: Identifiable, Equatable, Sendable {
     let id: UUID
     let role: ChatbotMessageRole
     var text: String
-    let source: ChatbotMessageSource
+    var source: ChatbotMessageSource
     var isStreaming: Bool
 
     init(
@@ -45,17 +46,18 @@ enum ChatbotStep: Equatable, Sendable {
     case conversation
 }
 
-/// static 답변 생성기와 Gemini 스트리밍을 화면 밖에서 주입하기 위한 계약입니다.
+/// 정적 답변과 자연어 후속 질문 해석을 화면 밖에서 주입하기 위한 계약입니다.
 ///
 /// `staticAnswerProvider`는 반드시 전달받은 `RiskSnapshot`에 있는 값만 사용해야 하며,
-/// `streamAnswerProvider`도 같은 스냅샷을 기준으로 응답해야 합니다.
+/// 후속 질문 provider의 답변도 앱의 `RiskSnapshotQueryAnswerBuilder`가 생성해야 합니다.
 typealias ChatbotStaticAnswerProvider = (
     StaticChatQuestion,
     RiskSnapshot
 ) -> String
 
-typealias ChatbotStreamAnswerProvider = (
+typealias ChatbotFollowUpAnswerProvider = (
     String,
+    [RiskSnapshot],
     RiskSnapshot,
-    [GeminiConversationTurn]
-) async throws -> AsyncThrowingStream<String, Error>
+    [RiskQuestionIntent]
+) async throws -> RiskChatAnswer

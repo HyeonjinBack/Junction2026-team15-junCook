@@ -19,18 +19,19 @@ final class ChatbotViewModel: ObservableObject {
     @Published var errorMessage: String?
 
     private let staticAnswerProvider: ChatbotStaticAnswerProvider
-    private let streamAnswerProvider: ChatbotStreamAnswerProvider
-    private var conversationHistory: [GeminiConversationTurn] = []
+    private let followUpAnswerProvider: ChatbotFollowUpAnswerProvider
+    private(set) var previousIntents: [RiskQuestionIntent] = []
     private var streamTask: Task<Void, Never>?
+    private var activeRequestID: UUID?
 
     init(
         snapshots: [RiskSnapshot],
         staticAnswerProvider: @escaping ChatbotStaticAnswerProvider,
-        streamAnswerProvider: @escaping ChatbotStreamAnswerProvider
+        followUpAnswerProvider: @escaping ChatbotFollowUpAnswerProvider
     ) {
         self.snapshots = snapshots
         self.staticAnswerProvider = staticAnswerProvider
-        self.streamAnswerProvider = streamAnswerProvider
+        self.followUpAnswerProvider = followUpAnswerProvider
     }
 
     deinit {
@@ -52,14 +53,13 @@ final class ChatbotViewModel: ObservableObject {
             return
         }
 
-        if updatedSnapshot.snapshotID != selectedSnapshot.snapshotID, isStreaming {
-            streamTask?.cancel()
-            streamTask = nil
-            isStreaming = false
-            if let index = messages.lastIndex(where: { $0.isStreaming }) {
-                messages.remove(at: index)
+        if updatedSnapshot.snapshotID != selectedSnapshot.snapshotID {
+            let wasStreaming = isStreaming
+            cancelStreaming()
+            previousIntents = []
+            if wasStreaming {
+                errorMessage = "안전 정보가 갱신되어 이전 답변 생성을 중단했습니다. 다시 질문해 주세요."
             }
-            errorMessage = "안전 정보가 갱신되어 이전 답변 생성을 중단했습니다. 다시 질문해 주세요."
         }
 
         self.selectedSnapshot = updatedSnapshot
@@ -70,7 +70,7 @@ final class ChatbotViewModel: ObservableObject {
         selectedSnapshot = snapshot
         step = .quickQuestions
         messages = []
-        conversationHistory = []
+        previousIntents = []
         inputText = ""
         errorMessage = nil
     }
@@ -80,12 +80,12 @@ final class ChatbotViewModel: ObservableObject {
         step = .valleySelection
         selectedSnapshot = nil
         messages = []
-        conversationHistory = []
+        previousIntents = []
         inputText = ""
         errorMessage = nil
     }
 
-    /// Gemini 호출 없이 RISK_SNAPSHOT을 기반으로 첫 답변을 생성합니다.
+    /// 첫 질문은 Gemini를 호출하지 않고 RISK_SNAPSHOT 값만 사용합니다.
     func selectQuickQuestion(_ question: StaticChatQuestion) {
         guard let snapshot = selectedSnapshot, !isStreaming else { return }
 
@@ -107,12 +107,7 @@ final class ChatbotViewModel: ObservableObject {
             )
         )
 
-        conversationHistory.append(
-            GeminiConversationTurn(role: .user, text: questionText)
-        )
-        conversationHistory.append(
-            GeminiConversationTurn(role: .assistant, text: answerText)
-        )
+        previousIntents = question.riskQuestionIntents
         step = .conversation
     }
 
@@ -126,7 +121,7 @@ final class ChatbotViewModel: ObservableObject {
             ChatbotMessage(
                 role: .user,
                 text: question,
-                source: .geminiRiskSnapshot
+                source: .localRiskSnapshot
             )
         )
 
@@ -136,35 +131,64 @@ final class ChatbotViewModel: ObservableObject {
                 id: assistantID,
                 role: .assistant,
                 text: "",
-                source: .geminiRiskSnapshot,
+                source: .localRiskSnapshot,
                 isStreaming: true
             )
         )
 
         isStreaming = true
-        let history = conversationHistory
+        let requestID = UUID()
+        activeRequestID = requestID
+        let currentSnapshots = snapshots
+        let currentIntents = previousIntents
 
         streamTask = Task { [weak self] in
             guard let self else { return }
 
             do {
-                let stream = try await self.streamAnswerProvider(question, snapshot, history)
-                for try await chunk in stream {
+                let answer = try await self.followUpAnswerProvider(
+                    question,
+                    currentSnapshots,
+                    snapshot,
+                    currentIntents
+                )
+                try Task.checkCancellation()
+                guard self.activeRequestID == requestID else { return }
+
+                guard let matchedSnapshot = self.snapshots.first(where: {
+                    $0.valley.id == answer.valleyID
+                }), matchedSnapshot.snapshotID == answer.snapshotID else {
+                    throw RiskChatAnswerError.snapshotChanged
+                }
+                self.selectedSnapshot = matchedSnapshot
+
+                self.setSource(
+                    answer.matchSource == .gemini
+                        ? .geminiMatchedRiskSnapshot
+                        : .localRiskSnapshot,
+                    for: assistantID
+                )
+
+                for chunk in Self.chunks(answer.text, size: 12) {
                     try Task.checkCancellation()
+                    guard self.activeRequestID == requestID else { return }
                     self.append(chunk: chunk, to: assistantID)
                     try await Task.sleep(nanoseconds: 35_000_000)
                 }
 
                 try Task.checkCancellation()
+                guard self.activeRequestID == requestID else { return }
                 self.finishStreaming(
                     assistantID: assistantID,
-                    question: question
+                    intents: answer.intents,
+                    needsClarification: answer.needsClarification
                 )
             } catch is CancellationError {
-                self.cancelledStreaming(assistantID: assistantID)
+                self.cancelledStreaming(assistantID: assistantID, requestID: requestID)
             } catch {
                 self.failStreaming(
                     assistantID: assistantID,
+                    requestID: requestID,
                     message: error.localizedDescription
                 )
             }
@@ -172,63 +196,105 @@ final class ChatbotViewModel: ObservableObject {
     }
 
     func cancelStreaming() {
+        activeRequestID = nil
         streamTask?.cancel()
         streamTask = nil
 
         guard isStreaming else { return }
         isStreaming = false
         if let index = messages.lastIndex(where: { $0.isStreaming }) {
-            messages[index].isStreaming = false
+            messages.remove(at: index)
         }
     }
+}
 
-    private func append(chunk: String, to assistantID: UUID) {
+private extension ChatbotViewModel {
+    func setSource(_ source: ChatbotMessageSource, for assistantID: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
+        messages[index].source = source
+    }
+
+    func append(chunk: String, to assistantID: UUID) {
         guard let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
         messages[index].text += chunk
     }
 
-    private func finishStreaming(assistantID: UUID, question: String) {
+    func finishStreaming(
+        assistantID: UUID,
+        intents: [RiskQuestionIntent],
+        needsClarification: Bool
+    ) {
         guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
+            finishRequest()
             return
         }
 
         messages[index].isStreaming = false
-        conversationHistory.append(
-            GeminiConversationTurn(role: .user, text: question)
-        )
-        conversationHistory.append(
-            GeminiConversationTurn(role: .assistant, text: messages[index].text)
-        )
-        isStreaming = false
-        streamTask = nil
+        if needsClarification {
+            previousIntents = []
+        } else if !intents.isEmpty {
+            previousIntents = intents
+        }
+        finishRequest()
     }
 
-    private func cancelledStreaming(assistantID: UUID) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
-            return
+    func cancelledStreaming(assistantID: UUID, requestID: UUID) {
+        guard activeRequestID == requestID else { return }
+        if let index = messages.firstIndex(where: { $0.id == assistantID }) {
+            messages.remove(at: index)
         }
-
-        messages[index].isStreaming = false
-        isStreaming = false
-        streamTask = nil
+        finishRequest()
     }
 
-    private func failStreaming(assistantID: UUID, message: String) {
-        guard let index = messages.firstIndex(where: { $0.id == assistantID }) else {
-            isStreaming = false
-            streamTask = nil
-            errorMessage = message
-            return
+    func failStreaming(assistantID: UUID, requestID: UUID, message: String) {
+        guard activeRequestID == requestID else { return }
+        if let index = messages.firstIndex(where: { $0.id == assistantID }) {
+            messages.remove(at: index)
         }
-
-        // 오류가 난 스트림의 일부 문장은 완결된 안전 답변으로 남기지 않습니다.
-        messages.remove(at: index)
         errorMessage = message
+        finishRequest()
+    }
+
+    func finishRequest() {
+        activeRequestID = nil
         isStreaming = false
         streamTask = nil
+    }
+
+    static func chunks(_ text: String, size: Int) -> [String] {
+        guard size > 0 else { return [text] }
+        var chunks: [String] = []
+        var current = ""
+
+        for character in text {
+            current.append(character)
+            if current.count >= size {
+                chunks.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks
+    }
+}
+
+private extension StaticChatQuestion {
+    var riskQuestionIntents: [RiskQuestionIntent] {
+        switch self {
+        case .waterDepth:
+            return [.actualDepth]
+        case .weather:
+            return [.precipitationType, .rainfall, .temperature, .windSpeed]
+        case .minMaxWaterDepth:
+            return [.actualDepthRange]
+        case .waterLevelForecast:
+            return [.waterLevelPredictions]
+        case .currentRisk:
+            return [.riskAssessment]
+        case .recommendedAction:
+            return [.recommendedActions]
+        }
     }
 }

@@ -142,45 +142,56 @@ final class ChatbotFlowTests: XCTestCase {
         }
     }
 
-    func testStaticFirstAnswerNeverCallsGeminiStream() {
-        var streamRequestCount = 0
+    func testStaticFirstAnswerNeverCallsFollowUpProvider() {
+        var followUpRequestCount = 0
         let snapshot = makeSnapshot()
         let viewModel = ChatbotViewModel(
             snapshots: [snapshot],
             staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
-            streamAnswerProvider: { _, _, _ in
-                streamRequestCount += 1
-                return AsyncThrowingStream { continuation in
-                    continuation.finish()
-                }
+            followUpAnswerProvider: { _, _, _, _ in
+                followUpRequestCount += 1
+                return RiskChatAnswer(
+                    text: "호출되면 안 됩니다.",
+                    valleyID: snapshot.valley.id,
+                    snapshotID: snapshot.snapshotID,
+                    intents: [.actualDepth],
+                    matchSource: .gemini,
+                    needsClarification: false
+                )
             }
         )
 
         viewModel.selectValley(snapshot)
         viewModel.selectQuickQuestion(.waterDepth)
 
-        XCTAssertEqual(streamRequestCount, 0)
+        XCTAssertEqual(followUpRequestCount, 0)
         XCTAssertEqual(viewModel.step, .conversation)
         XCTAssertEqual(viewModel.messages.count, 2)
         XCTAssertEqual(viewModel.messages.last?.source, .staticRiskSnapshot)
+        XCTAssertEqual(viewModel.previousIntents, [.actualDepth])
     }
 
-    func testFollowUpUsesLatestSnapshotAndAppendsStreamInOrder() async throws {
+    func testFollowUpUsesLatestSnapshotAndLocallyStreamsAnswer() async throws {
         let initialSnapshot = makeSnapshot(snapshotID: "snapshot-old")
         let latestSnapshot = makeSnapshot(snapshotID: "snapshot-latest")
         var receivedSnapshotID: String?
-        var streamRequestCount = 0
+        var receivedPreviousIntents: [RiskQuestionIntent] = []
+        var followUpRequestCount = 0
         let viewModel = ChatbotViewModel(
             snapshots: [initialSnapshot],
             staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
-            streamAnswerProvider: { _, snapshot, _ in
-                streamRequestCount += 1
+            followUpAnswerProvider: { _, _, snapshot, previousIntents in
+                followUpRequestCount += 1
                 receivedSnapshotID = snapshot.snapshotID
-                return AsyncThrowingStream { continuation in
-                    continuation.yield("검증된 ")
-                    continuation.yield("답변입니다.")
-                    continuation.finish()
-                }
+                receivedPreviousIntents = previousIntents
+                return RiskChatAnswer(
+                    text: "RISK_SNAPSHOT에서 만든 답변입니다.",
+                    valleyID: snapshot.valley.id,
+                    snapshotID: snapshot.snapshotID,
+                    intents: [.temperature],
+                    matchSource: .local,
+                    needsClarification: false
+                )
             }
         )
 
@@ -192,15 +203,107 @@ final class ChatbotFlowTests: XCTestCase {
 
         try await waitForStreamingToFinish(viewModel)
 
-        XCTAssertEqual(streamRequestCount, 1)
+        XCTAssertEqual(followUpRequestCount, 1)
         XCTAssertEqual(receivedSnapshotID, "snapshot-latest")
-        XCTAssertEqual(viewModel.messages.last?.text, "검증된 답변입니다.")
-        XCTAssertEqual(viewModel.messages.last?.source, .geminiRiskSnapshot)
+        XCTAssertEqual(receivedPreviousIntents, [])
+        XCTAssertEqual(viewModel.messages.last?.text, "RISK_SNAPSHOT에서 만든 답변입니다.")
+        XCTAssertEqual(viewModel.messages.last?.source, .localRiskSnapshot)
         XCTAssertFalse(viewModel.messages.last?.isStreaming == true)
+        XCTAssertEqual(viewModel.previousIntents, [.temperature])
     }
 
-    func testFailedFollowUpDoesNotLeavePartialAssistantAnswer() async throws {
-        struct StreamFailure: LocalizedError {
+    func testGeminiMatchingSourceDoesNotSupplyTheAnswerText() async throws {
+        let snapshot = makeSnapshot()
+        let viewModel = ChatbotViewModel(
+            snapshots: [snapshot],
+            staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
+            followUpAnswerProvider: { _, _, snapshot, _ in
+                RiskChatAnswer(
+                    text: RiskSnapshotQueryAnswerBuilder.answer(
+                        for: [.actualDepth, .temperature],
+                        snapshot: snapshot
+                    ),
+                    valleyID: snapshot.valley.id,
+                    snapshotID: snapshot.snapshotID,
+                    intents: [.actualDepth, .temperature],
+                    matchSource: .gemini,
+                    needsClarification: false
+                )
+            }
+        )
+
+        viewModel.selectValley(snapshot)
+        viewModel.selectQuickQuestion(.currentRisk)
+        viewModel.inputText = "수심이랑 기옹 알려줘"
+        viewModel.sendFollowUp()
+
+        try await waitForStreamingToFinish(viewModel)
+
+        XCTAssertEqual(viewModel.messages.last?.source, .geminiMatchedRiskSnapshot)
+        XCTAssertTrue(viewModel.messages.last?.text.contains("실제 수심은 0.85m") == true)
+        XCTAssertTrue(viewModel.messages.last?.text.contains("기온 22℃") == true)
+    }
+
+    func testClarificationClearsPreviousIntentContext() async throws {
+        let snapshot = makeSnapshot()
+        let viewModel = ChatbotViewModel(
+            snapshots: [snapshot],
+            staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
+            followUpAnswerProvider: { _, _, snapshot, _ in
+                RiskChatAnswer(
+                    text: "어떤 종류의 수위인지 다시 질문해 주세요.",
+                    valleyID: snapshot.valley.id,
+                    snapshotID: snapshot.snapshotID,
+                    intents: [],
+                    matchSource: .gemini,
+                    needsClarification: true
+                )
+            }
+        )
+
+        viewModel.selectValley(snapshot)
+        viewModel.selectQuickQuestion(.currentRisk)
+        XCTAssertEqual(viewModel.previousIntents, [.riskAssessment])
+
+        viewModel.inputText = "수위 알려줘"
+        viewModel.sendFollowUp()
+        try await waitForStreamingToFinish(viewModel)
+
+        XCTAssertTrue(viewModel.previousIntents.isEmpty)
+    }
+
+    func testFollowUpRejectsAnswerFromOutdatedSnapshot() async throws {
+        let snapshot = makeSnapshot(snapshotID: "snapshot-latest")
+        let viewModel = ChatbotViewModel(
+            snapshots: [snapshot],
+            staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
+            followUpAnswerProvider: { _, _, snapshot, _ in
+                RiskChatAnswer(
+                    text: "표시되면 안 되는 이전 답변",
+                    valleyID: snapshot.valley.id,
+                    snapshotID: "snapshot-old",
+                    intents: [.temperature],
+                    matchSource: .local,
+                    needsClarification: false
+                )
+            }
+        )
+
+        viewModel.selectValley(snapshot)
+        viewModel.selectQuickQuestion(.weather)
+        viewModel.inputText = "기온 알려줘"
+        viewModel.sendFollowUp()
+        try await waitForStreamingToFinish(viewModel)
+
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            "답변을 준비하는 동안 안전 정보가 갱신되었습니다. 최신 정보로 다시 질문해 주세요."
+        )
+        XCTAssertFalse(viewModel.messages.contains { $0.text.contains("표시되면 안 되는 이전 답변") })
+    }
+
+    func testFailedFollowUpDoesNotLeaveAssistantAnswer() async throws {
+        struct ProviderFailure: LocalizedError {
             var errorDescription: String? { "검증 실패" }
         }
 
@@ -208,11 +311,8 @@ final class ChatbotFlowTests: XCTestCase {
         let viewModel = ChatbotViewModel(
             snapshots: [snapshot],
             staticAnswerProvider: RiskSnapshotStaticAnswerBuilder.answer,
-            streamAnswerProvider: { _, _, _ in
-                AsyncThrowingStream { continuation in
-                    continuation.yield("표시하면 안 되는 일부")
-                    continuation.finish(throwing: StreamFailure())
-                }
+            followUpAnswerProvider: { _, _, _, _ in
+                throw ProviderFailure()
             }
         )
 
@@ -226,7 +326,7 @@ final class ChatbotFlowTests: XCTestCase {
         XCTAssertEqual(viewModel.errorMessage, "검증 실패")
         XCTAssertFalse(
             viewModel.messages.contains(where: {
-                $0.role == .assistant && $0.text.contains("표시하면 안 되는 일부")
+                $0.role == .assistant && $0.isStreaming
             })
         )
     }

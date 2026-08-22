@@ -32,7 +32,7 @@ nonisolated protocol Requestable {
 }
 
 extension Requestable {
-    var bodyEncoding: HTTPBodyEncoding { .json }
+    nonisolated var bodyEncoding: HTTPBodyEncoding { .json }
 }
 
 extension Requestable {

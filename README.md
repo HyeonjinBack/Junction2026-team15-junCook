@@ -2,8 +2,12 @@
 
 ## Gemini 로컬 설정
 
-Gemini 챗봇은 `gemini-3.6-flash`와 Interactions API를 사용합니다. Git에서 제외된
-`Config/Secrets.xcconfig`에 아래 값을 추가한 뒤 빌드합니다.
+챗봇은 대부분의 질문을 앱에서 직접 `RiskSnapshot` 필드에 연결합니다. 로컬에서
+확정할 수 없는 오타·유사 표현에만 `gemini-3.6-flash`와 Interactions API를 사용해
+계곡 ID와 질문 의도를 매칭합니다. Gemini에는 기상·수위·위험 수치를 전달하지 않으며,
+사용자에게 표시하는 답변도 앱에서 생성합니다.
+
+Git에서 제외된 `Config/Secrets.xcconfig`에 아래 값을 추가한 뒤 빌드합니다.
 
 ```text
 GEMINI_API_KEY = 발급받은_API_KEY

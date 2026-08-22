@@ -9,7 +9,8 @@ import Foundation
 
 /// 계산 계층이 확정한 한 시점의 계곡 안전 정보입니다.
 ///
-/// Gemini는 이 값을 읽어 자연어로 설명할 뿐, 각 수치와 위험등급을 계산하거나 변경하지 않습니다.
+/// Gemini에는 이 값의 수치가 전달되지 않습니다. 앱의 결정론적 답변 계층만 읽고,
+/// 각 수치와 위험등급을 계산하거나 변경하지 않습니다.
 nonisolated struct RiskSnapshot: Codable, Equatable, Sendable {
     enum Availability: String, Codable, Sendable {
         case available

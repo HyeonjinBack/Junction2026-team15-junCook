@@ -252,9 +252,7 @@ private struct ChatbotMessageBubble: View {
                         .textSelection(.enabled)
 
                     if message.role == .assistant {
-                        Text(message.source == .staticRiskSnapshot
-                             ? "RISK_SNAPSHOT 정적 답변"
-                             : "Gemini · RISK_SNAPSHOT 기반")
+                        Text(message.source.description)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -274,6 +272,19 @@ private struct ChatbotMessageBubble: View {
             )
 
             if message.role == .assistant { Spacer(minLength: 32) }
+        }
+    }
+}
+
+private extension ChatbotMessageSource {
+    var description: String {
+        switch self {
+        case .staticRiskSnapshot:
+            return "RISK_SNAPSHOT 정적 답변"
+        case .localRiskSnapshot:
+            return "RISK_SNAPSHOT 직접 매칭"
+        case .geminiMatchedRiskSnapshot:
+            return "Gemini 질문 매칭 · RISK_SNAPSHOT 직접 답변"
         }
     }
 }

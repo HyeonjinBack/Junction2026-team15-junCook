@@ -25,7 +25,7 @@ struct ContentView: View {
     /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
     @State private var isKeyboardVisible = false
 
-    private let geminiRiskChatService = GeminiRiskChatService()
+    private let riskChatAnswerService = RiskChatAnswerService()
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -141,11 +141,12 @@ struct ContentView: View {
                     snapshot: snapshot
                 )
             },
-            streamAnswerProvider: { question, snapshot, history in
-                try await geminiRiskChatService.validatedAnswerStream(
+            followUpAnswerProvider: { question, snapshots, snapshot, previousIntents in
+                try await riskChatAnswerService.answer(
                     question: question,
-                    snapshot: snapshot,
-                    conversationHistory: history
+                    snapshots: snapshots,
+                    selectedSnapshot: snapshot,
+                    previousIntents: previousIntents
                 )
             }
         )
