@@ -265,9 +265,9 @@ nonisolated enum RegionSummaryBuilder {
     /// 계곡마다 최근접 관측소를 골라 코드만 추립니다.
     ///
     /// 여러 계곡이 같은 관측소를 쓰는 일이 흔해, 시계열을 받기 전에 중복을 걸러 냅니다.
-    static func nearestStationCodes(
+    static func nearestStationCodes<Station: HydrologyStation>(
         valleys: [ValleyPoint],
-        stations: [WaterLevelStationDTO],
+        stations: [Station],
         maximumDistance: Double = NearestStationFinder.defaultMaximumDistance
     ) -> [String] {
         var codes: [String] = []
@@ -445,6 +445,114 @@ extension RegionSummaryBuilder {
             unmatchedValleyNames: valleys.map(\.name).filter { !matchedNames.contains($0) },
             dangerZoneCount: matches.filter(\.isDangerZone).count,
             deceptiveCount: matches.filter(\.isDeceptive).count
+        )
+    }
+}
+
+
+// MARK: - 강수량
+
+/// 우량관측소 한 곳의 최근 강수 흐름입니다.
+///
+/// 값이 하나도 없는 관측소가 실제로 있어, 누적 0mm와 미관측을 구분해야 합니다.
+/// 관측 자체가 없으면 누적도 `nil`입니다.
+nonisolated struct RainfallTrend: Equatable {
+    let stationCode: String
+    /// 가장 최근 10분 강수량입니다. 단위는 mm입니다.
+    let latestRainfall: Double?
+    /// 가장 최근 관측시각입니다. `yyyyMMddHHmm` 형식입니다.
+    let observedAt: String?
+    /// 조회 구간의 누적 강수량입니다. 단위는 mm입니다.
+    let accumulated: Double?
+    /// 값이 실제로 있었던 관측 건수입니다.
+    let sampleCount: Int
+
+    init(stationCode: String, observations: [RainfallObservationDTO]) {
+        self.stationCode = stationCode
+
+        let measurements = observations
+            .filter { $0.rainfall != nil }
+            .sorted { $0.observedAt > $1.observedAt }
+
+        sampleCount = measurements.count
+        latestRainfall = measurements.first?.rainfall
+        observedAt = measurements.first?.observedAt
+        accumulated = measurements.isEmpty
+            ? nil
+            : measurements.compactMap(\.rainfall).reduce(0, +)
+    }
+}
+
+/// 계곡 한 곳과 최근접 우량관측소를 짝지은 결과입니다.
+nonisolated struct ValleyRainfall: Equatable {
+    let valleyName: String
+    let stationCode: String
+    let stationName: String
+    /// 계곡과 관측소 사이 거리입니다. 단위는 km입니다.
+    let distance: Double
+    /// 최근 10분 강수량입니다. 단위는 mm입니다.
+    let latestRainfall: Double?
+    /// 조회 구간의 누적 강수량입니다. 단위는 mm입니다.
+    let accumulated: Double?
+    let observedAt: String?
+}
+
+/// 경상북도 계곡 전체의 강수량 요약입니다.
+nonisolated struct RegionRainfallSummary: Equatable {
+    let latest: MeasurementSummary
+    let accumulated: MeasurementSummary
+    let matches: [ValleyRainfall]
+    let unmatchedValleyNames: [String]
+    /// 지금 비가 오고 있는 계곡 수입니다.
+    let rainingCount: Int
+    /// 조회 구간 동안 비가 왔던 계곡 수입니다.
+    let recentlyRainedCount: Int
+}
+
+extension RegionSummaryBuilder {
+    /// 계곡마다 최근접 우량관측소를 붙이고 최근 강수량을 채웁니다.
+    static func rainfall(
+        valleys: [ValleyPoint],
+        stations: [RainfallStationDTO],
+        trends: [String: RainfallTrend],
+        maximumDistance: Double = NearestStationFinder.defaultMaximumDistance
+    ) -> RegionRainfallSummary {
+        var matches: [ValleyRainfall] = []
+        var unmatchedValleyNames: [String] = []
+
+        for valley in valleys {
+            guard let nearest = NearestStationFinder.nearest(
+                to: valley.coordinate,
+                in: stations,
+                maximumDistance: maximumDistance
+            ) else {
+                unmatchedValleyNames.append(valley.name)
+                continue
+            }
+
+            let station = nearest.station
+            let trend = trends[station.code]
+
+            matches.append(
+                ValleyRainfall(
+                    valleyName: valley.name,
+                    stationCode: station.code,
+                    stationName: station.name ?? station.code,
+                    distance: nearest.distance,
+                    latestRainfall: trend?.latestRainfall,
+                    accumulated: trend?.accumulated,
+                    observedAt: trend?.observedAt
+                )
+            )
+        }
+
+        return RegionRainfallSummary(
+            latest: MeasurementSummary(values: matches.map(\.latestRainfall)),
+            accumulated: MeasurementSummary(values: matches.map(\.accumulated)),
+            matches: matches,
+            unmatchedValleyNames: unmatchedValleyNames,
+            rainingCount: matches.filter { ($0.latestRainfall ?? 0) > 0 }.count,
+            recentlyRainedCount: matches.filter { ($0.accumulated ?? 0) > 0 }.count
         )
     }
 }
