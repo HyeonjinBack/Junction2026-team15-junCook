@@ -1,21 +1,9 @@
 # ValleyRisk
 
-## Gemini 로컬 설정
+## Gemini 연동 상태
 
-챗봇은 `gemini-3.6-flash`와 Interactions API를 사용합니다. 사용자 질문만 보내지 않고,
-선택한 계곡의 최신 `RiskSnapshot`을 구조화된 JSON으로 함께 전달합니다. 시스템 지침은
-기상·수위·실제 수심·예측 수위·위험 평가를 서로 구분하고, 누락되거나 오래된 값을
-추측하지 않도록 제한합니다. 질문의 계곡과 의도는 키워드 규칙으로 판정하지 않고
-Gemini의 구조화된 라우팅 응답으로 확정하며, 확정할 수 없으면 계곡 선택을 요청합니다.
-
-Git에서 제외된 `Config/Secrets.xcconfig`에 아래 값을 추가한 뒤 빌드합니다.
-
-```text
-GEMINI_API_KEY = 발급받은_API_KEY
-```
-
-현재 직접 호출 구조는 개발 검증용입니다. 배포 버전에서는 앱 번들에서 키를 추출할 수
-있으므로, 백엔드 프록시에서 Gemini API를 호출하는 구조로 전환해야 합니다.
+챗봇에서 계곡을 먼저 선택한 뒤, 대시보드의 `printValleyDetails` 계곡별 출력 원문과
+사용자 질문을 Gemini Interactions API에 전달합니다. 별도의 질문 라우팅이나 원문 재가공은 하지 않습니다.
 
 ## Git Convention
 
