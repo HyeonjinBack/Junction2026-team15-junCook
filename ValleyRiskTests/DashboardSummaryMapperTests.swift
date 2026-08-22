@@ -74,6 +74,7 @@ final class DashboardSummaryMapperTests: XCTestCase {
         )
         // 하이라이트·칩·변화량은 하루 기준(dailyWater)을 씁니다.
         XCTAssertEqual(display.headlineHighlight, "낮아지고")
+        XCTAssertEqual(display.trend, .falling)
         XCTAssertEqual(display.levelDeltaText, "-0.05m")
         XCTAssertEqual(
             display.trendChips,
@@ -94,6 +95,7 @@ final class DashboardSummaryMapperTests: XCTestCase {
             dailyWater: makeWaterSummary(changeAverage: 0.12)
         )
         XCTAssertEqual(display.headlineHighlight, "높아지고")
+        XCTAssertEqual(display.trend, .rising)
     }
 
     func testSummarySteadyHighlightWithinDeadband() {
@@ -103,21 +105,31 @@ final class DashboardSummaryMapperTests: XCTestCase {
             dailyWater: makeWaterSummary(changeAverage: 0.002)
         )
         XCTAssertEqual(display.headlineHighlight, "유지되고")
+        XCTAssertEqual(display.trend, .steady)
     }
 
-    func testGaugeRatioComesFromAttentionRatioAndClamps() {
-        let display = DashboardSummaryMapper.summary(
-            now: noon,
-            water: makeWaterSummary(ratioAverage: 1.6),
-            dailyWater: nil
+    func testGaugeRatioFollowsTrend() {
+        // 낮아짐 → 바닥 24pt, 유지 → 절반, 높아짐 → 위 24pt만 남김
+        let falling = DashboardSummaryMapper.summary(
+            now: noon, water: nil, dailyWater: makeWaterSummary(changeAverage: -0.05)
         )
-        XCTAssertEqual(display.gaugeFillRatio, 1.0)
+        XCTAssertEqual(falling.gaugeFillRatio, 24 / 117, accuracy: 0.001)
+
+        let steady = DashboardSummaryMapper.summary(
+            now: noon, water: nil, dailyWater: makeWaterSummary(changeAverage: 0.0)
+        )
+        XCTAssertEqual(steady.gaugeFillRatio, 0.5, accuracy: 0.001)
+
+        let rising = DashboardSummaryMapper.summary(
+            now: noon, water: nil, dailyWater: makeWaterSummary(changeAverage: 0.3)
+        )
+        XCTAssertEqual(rising.gaugeFillRatio, (117 - 24) / 117, accuracy: 0.001)
     }
 
     func testSummaryWithNoDataFallsBackToNeutral() {
         let display = DashboardSummaryMapper.summary(now: noon, water: nil, dailyWater: nil)
         XCTAssertEqual(display.headlineHighlight, "유지되고")
-        XCTAssertEqual(display.gaugeFillRatio, 0)
+        XCTAssertEqual(display.gaugeFillRatio, 0.5, accuracy: 0.001)
         XCTAssertEqual(display.levelDeltaText, "0.00m")
     }
 
@@ -254,6 +266,101 @@ final class DashboardSummaryMapperTests: XCTestCase {
         XCTAssertEqual(
             DashboardSummaryMapper.regions(from: items),
             ["전체", "봉화", "성주", "울진"]
+        )
+    }
+
+    func testRiskCardsSortByDistanceWhenUserLocationProvided() {
+        // 고선(봉화, 북쪽)이 DHRI는 더 높지만, 사용자 위치가 성주 근처면 대가천이 먼저 옵니다.
+        let valleys = [
+            ValleyPoint(name: "고선계곡", coordinate: GeoCoordinate(latitude: 36.98, longitude: 128.96)),
+            ValleyPoint(name: "대가천계곡", coordinate: GeoCoordinate(latitude: 35.83, longitude: 128.20))
+        ]
+        let samples = [
+            WeatherGridSample(valleyName: "고선계곡", gridX: 94, gridY: 115,
+                              temperature: 23.9, windSpeed: 0.5, precipitationCode: 0),
+            WeatherGridSample(valleyName: "대가천계곡", gridX: 82, gridY: 89,
+                              temperature: 25.0, windSpeed: 1.0, precipitationCode: 0)
+        ]
+        let water = makeWaterSummary(matches: [
+            makeValleyWaterLevel(valleyName: "고선계곡", stationCode: "A", waterLevel: 2.4, alertLevel: 2.5),
+            makeValleyWaterLevel(valleyName: "대가천계곡", stationCode: "B", waterLevel: 0.5, alertLevel: 2.5)
+        ])
+
+        let cards = DashboardSummaryMapper.riskCards(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: nil,
+            depth: nil,
+            floodStatuses: nil,
+            details: [:],
+            facilityTags: { _ in [] },
+            userLocation: GeoCoordinate(latitude: 35.85, longitude: 128.25)
+        )
+
+        XCTAssertEqual(cards.map(\.name), ["대가천계곡", "고선계곡"])
+    }
+
+    func testRiskCardsFallBackToRiskOrderWithoutUserLocation() {
+        let valleys = [
+            ValleyPoint(name: "고선계곡", coordinate: GeoCoordinate(latitude: 36.98, longitude: 128.96)),
+            ValleyPoint(name: "대가천계곡", coordinate: GeoCoordinate(latitude: 35.83, longitude: 128.20))
+        ]
+        let samples = [
+            WeatherGridSample(valleyName: "고선계곡", gridX: 94, gridY: 115,
+                              temperature: 23.9, windSpeed: 0.5, precipitationCode: 0),
+            WeatherGridSample(valleyName: "대가천계곡", gridX: 82, gridY: 89,
+                              temperature: 25.0, windSpeed: 1.0, precipitationCode: 0)
+        ]
+        let water = makeWaterSummary(matches: [
+            makeValleyWaterLevel(valleyName: "고선계곡", stationCode: "A", waterLevel: 2.4, alertLevel: 2.5),
+            makeValleyWaterLevel(valleyName: "대가천계곡", stationCode: "B", waterLevel: 0.5, alertLevel: 2.5)
+        ])
+
+        let cards = DashboardSummaryMapper.riskCards(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: nil,
+            depth: nil,
+            floodStatuses: nil,
+            details: [:],
+            facilityTags: { _ in [] },
+            userLocation: nil
+        )
+
+        XCTAssertEqual(cards.map(\.name), ["고선계곡", "대가천계곡"])
+    }
+
+    // MARK: - 예측(안내) 문구
+
+    func testNoticeTextRainAlwaysWins() {
+        XCTAssertEqual(
+            DashboardSummaryMapper.noticeText(isPrecipitating: true, waterLevelChange: 0.0),
+            DashboardSummaryMapper.rainNoticeText
+        )
+    }
+
+    func testNoticeTextClearCalmUnderThreshold() {
+        XCTAssertEqual(
+            DashboardSummaryMapper.noticeText(isPrecipitating: false, waterLevelChange: 0.01),
+            DashboardSummaryMapper.clearCalmNoticeText
+        )
+        XCTAssertEqual(
+            DashboardSummaryMapper.noticeText(isPrecipitating: false, waterLevelChange: nil),
+            DashboardSummaryMapper.clearCalmNoticeText
+        )
+    }
+
+    func testNoticeTextClearActiveAtThreshold() {
+        // 하강도 절댓값 기준으로 판정합니다.
+        XCTAssertEqual(
+            DashboardSummaryMapper.noticeText(isPrecipitating: false, waterLevelChange: -0.05),
+            DashboardSummaryMapper.clearActiveNoticeText
+        )
+        XCTAssertEqual(
+            DashboardSummaryMapper.noticeText(isPrecipitating: false, waterLevelChange: 0.12),
+            DashboardSummaryMapper.clearActiveNoticeText
         )
     }
 

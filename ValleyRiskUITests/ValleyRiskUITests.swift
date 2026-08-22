@@ -27,10 +27,10 @@ final class ValleyRiskUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let chatTab = app.buttons["챗봇"].firstMatch
-        XCTAssertTrue(chatTab.waitForExistence(timeout: 5))
+        let chatButton = app.buttons["chatbot-floating-button"]
+        XCTAssertTrue(chatButton.waitForExistence(timeout: 5))
 
-        chatTab.tap()
+        chatButton.tap()
 
         XCTAssertTrue(
             app.buttons["chatbot-close-button"].waitForExistence(timeout: 3),

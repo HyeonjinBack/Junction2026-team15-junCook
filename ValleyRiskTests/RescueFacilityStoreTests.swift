@@ -64,6 +64,29 @@ final class RescueFacilityStoreTests: XCTestCase {
         XCTAssertEqual(coordinates.first?.latitude ?? 0, 35.92550988, accuracy: 0.0001)
     }
 
+    func testCoordinatesWithNilCategoryReturnsAllWithinRadius() throws {
+        let fireFixture = """
+        {"fields":[],"records":[
+          {"구분명":"소방서","시도명":"경상북도","위도":"35.99581","경도":"128.388162"},
+          {"구분명":"119안전센터","시도명":"경상북도","위도":"35.99700","경도":"128.39000"}
+        ]}
+        """
+        let store = try RescueFacilityStore(data: Data(fireFixture.utf8))
+        let all = store.coordinates(
+            near: GeoCoordinate(latitude: 35.996, longitude: 128.388),
+            category: nil,
+            radiusKilometers: 10
+        )
+        XCTAssertEqual(all.count, 2)
+    }
+
+    func testBundledFireStationsLoad() throws {
+        let store = RescueFacilityStore.loadFromBundle(resource: "FireStations")
+        XCTAssertNotNil(store)
+        // 경북 소방서 18 + 119안전센터 91 = 109건
+        XCTAssertEqual(store!.facilityCount, 109)
+    }
+
     func testBundledDataLoads() throws {
         let store = RescueFacilityStore.loadFromBundle()
         XCTAssertNotNil(store)
