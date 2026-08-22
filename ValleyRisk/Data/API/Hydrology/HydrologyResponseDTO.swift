@@ -320,6 +320,7 @@ nonisolated struct WaterLevelStationDTO: Decodable, Equatable, HydrologyStation 
     private let rawAlertLevel: String?
     private let rawSeriousLevel: String?
     private let rawPlannedFloodLevel: String?
+    private let rawGroundDatum: String?
 
     var coordinate: GeoCoordinate? {
         guard
@@ -357,6 +358,11 @@ nonisolated struct WaterLevelStationDTO: Decodable, Equatable, HydrologyStation 
         HydrologyValueParser.warningLevel(from: rawPlannedFloodLevel)
     }
 
+    /// 영점표고(EL.m)입니다. 상류 판별과 경사 계산에 씁니다.
+    var groundDatum: Double? {
+        HydrologyValueParser.measurement(from: rawGroundDatum)
+    }
+
     /// 위험도 판정에 쓸 기준수위가 하나라도 있는지 여부입니다.
     var hasWarningLevels: Bool {
         attentionLevel != nil || warningLevel != nil || alertLevel != nil || seriousLevel != nil
@@ -374,6 +380,7 @@ nonisolated struct WaterLevelStationDTO: Decodable, Equatable, HydrologyStation 
         case rawAlertLevel = "almwl"
         case rawSeriousLevel = "srswl"
         case rawPlannedFloodLevel = "pfh"
+        case rawGroundDatum = "gdt"
     }
 }
 
