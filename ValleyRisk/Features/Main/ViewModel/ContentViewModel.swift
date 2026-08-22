@@ -153,7 +153,11 @@ final class ContentViewModel: ObservableObject {
                 id: id,
                 name: name,
                 latitude: latitude,
-                longitude: longitude
+                longitude: longitude,
+                address: valley.address,
+                region: DashboardSummaryMapper.region(fromAddress: valley.address),
+                imageURL: (valley.firstImageThumbnail ?? valley.firstImage)?
+                    .replacingOccurrences(of: "http://", with: "https://")
             ),
             weatherObservation: RiskSnapshot.WeatherObservation(
                 availability: .unavailable,
