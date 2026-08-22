@@ -51,7 +51,7 @@ enum DashboardMockData {
                 MetricDisplay(label: "기온", value: "23.9℃"),
                 MetricDisplay(label: "풍속", value: "0.5m/s")
             ],
-            predictionText: "오늘 해당 지역은 비가 올 예정이에요. 수위가 급격히 높아질 수 있으니 주의하세요.",
+            predictionText: DashboardSummaryMapper.rainNoticeText,
             imageURL: nil,
             imageName: "ValleyPhotoSample"
         )

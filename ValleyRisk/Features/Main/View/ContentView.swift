@@ -19,6 +19,8 @@ struct ContentView: View {
     @StateObject private var viewModel = ContentViewModel()
     @State private var selectedTab: AppTab = .dashboard
     @State private var isChatbotPresented = false
+    /// 스플래시가 끝나면 true가 되어 본 화면이 드러납니다.
+    @State private var isSplashDone = false
     @State private var chatbotViewModel: ChatbotViewModel?
     /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
     @State private var isKeyboardVisible = false
@@ -101,6 +103,14 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 88)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            // 스플래시는 모든 화면 위를 덮고, 끝나면 바로 홈이 나타납니다.
+            if !isSplashDone {
+                SplashView {
+                    isSplashDone = true
+                }
+                .zIndex(10)
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isChatbotPresented)

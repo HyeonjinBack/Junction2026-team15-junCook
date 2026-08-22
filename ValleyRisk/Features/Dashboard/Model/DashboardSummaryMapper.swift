@@ -12,6 +12,10 @@ enum DashboardSummaryMapper {
     /// 추세 문구가 "유지되고"로 떨어지는 평균 변화량 허용 범위입니다. 단위는 m입니다.
     static let trendDeadband: Double = 0.005
 
+    /// 수위 변화량을 계산·표기하는 조회 구간입니다. 단위는 분입니다.
+    /// ContentViewModel의 hrfco 기간 조회와 카드 "(…/60분)" 표기가 이 값을 공유합니다.
+    static let waterLevelWindowMinutes = 60
+
     /// "수위 변화가 있는 편"으로 안내를 바꾸는 60분 변화량 기준입니다. 단위는 m입니다.
     ///
     /// 2026-08-23 실측 근거: 경북 15개 관측소의 오늘 60분 롤링 변화 182건 중
@@ -293,7 +297,7 @@ enum DashboardSummaryMapper {
         let levelMetric: MetricDisplay
         if let level = water?.waterLevel {
             let detail = water?.change.map {
-                "(\(DashboardFormatter.deltaText($0))/60분)"
+                "(\(DashboardFormatter.deltaText($0))/\(waterLevelWindowMinutes)분)"
             }
             levelMetric = MetricDisplay(
                 label: "수위",

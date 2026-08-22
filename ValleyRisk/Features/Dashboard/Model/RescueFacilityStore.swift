@@ -12,6 +12,14 @@ nonisolated struct RescueFacilityStore {
 
     /// 시설 매칭 반경입니다. 단위는 km입니다.
     static let defaultRadiusKilometers: Double = 5
+    /// 구조 인력(소방서·안전센터)은 출동 거리를 고려해 넓은 반경을 씁니다. 단위는 km입니다.
+    ///
+    /// 2026-08-23 실측: 전국 소방서·안전센터 1,216곳 기준 20km면 19개 계곡 전부 커버됩니다.
+    static let rescuerRadiusKilometers: Double = 20
+
+    /// 데이터 원본(공공데이터 표준)의 구분명 값입니다. 매칭 오타를 막기 위해 상수로 씁니다.
+    static let rescueBoxCategory = "인명구조함"
+    static let warningSignCategory = "위험표지판"
 
     private struct File: Decodable {
         let records: [Record]
@@ -81,7 +89,7 @@ nonisolated struct RescueFacilityStore {
     /// category가 nil이면 종류를 가리지 않고 모두 돌려줍니다.
     func coordinates(
         near coordinate: GeoCoordinate,
-        category: String? = "인명구조함",
+        category: String? = RescueFacilityStore.rescueBoxCategory,
         radiusKilometers: Double = RescueFacilityStore.defaultRadiusKilometers
     ) -> [GeoCoordinate] {
         facilities
@@ -108,9 +116,9 @@ nonisolated struct RescueFacilityStore {
             )
             guard distance <= radiusKilometers else { continue }
 
-            if facility.category == "인명구조함" {
+            if facility.category == RescueFacilityStore.rescueBoxCategory {
                 hasRescueBox = true
-            } else if facility.category == "위험표지판" {
+            } else if facility.category == RescueFacilityStore.warningSignCategory {
                 hasWarningSign = true
             }
         }

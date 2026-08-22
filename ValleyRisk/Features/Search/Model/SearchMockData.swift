@@ -98,7 +98,7 @@ enum SearchMockData {
                 MetricDisplay(label: "기온", value: "23.9℃"),
                 MetricDisplay(label: "풍속", value: "0.5m/s")
             ],
-            noticeText: "오늘 해당 지역은 맑을 예정이에요. 수위 변화는 비교적 적은 편이에요.",
+            noticeText: DashboardSummaryMapper.clearCalmNoticeText,
             rescueBoxCoordinates: rescueBoxes,
             rescuerCoordinates: []
         )
