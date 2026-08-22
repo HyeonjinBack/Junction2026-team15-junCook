@@ -6,11 +6,6 @@
 import Foundation
 
 nonisolated struct TourAPIEndpoint: Requestable {
-    private enum Category: String {
-        case valley = "A01010900"
-        case river = "A01011800"
-    }
-
     let baseURL = "https://apis.data.go.kr/B551011/KorService2"
     let path = "/areaBasedList2"
     let httpMethod: HTTPMethod = .get
@@ -25,20 +20,6 @@ nonisolated struct TourAPIEndpoint: Requestable {
         serviceKey: String? = AppConfiguration.tourAPIServiceKey
     ) throws -> TourAPIEndpoint {
         try make(
-            category: .valley,
-            pageNo: pageNo,
-            numOfRows: numOfRows,
-            serviceKey: serviceKey
-        )
-    }
-
-    static func rivers(
-        pageNo: Int = 1,
-        numOfRows: Int = 100,
-        serviceKey: String? = AppConfiguration.tourAPIServiceKey
-    ) throws -> TourAPIEndpoint {
-        try make(
-            category: .river,
             pageNo: pageNo,
             numOfRows: numOfRows,
             serviceKey: serviceKey
@@ -46,7 +27,6 @@ nonisolated struct TourAPIEndpoint: Requestable {
     }
 
     private static func make(
-        category: Category,
         pageNo: Int,
         numOfRows: Int,
         serviceKey: String?
@@ -64,7 +44,7 @@ nonisolated struct TourAPIEndpoint: Requestable {
             "contentTypeId": "12",
             "cat1": "A01",
             "cat2": "A0101",
-            "cat3": category.rawValue,
+            "cat3": "A01010900",
             "numOfRows": String(numOfRows),
             "pageNo": String(pageNo),
             "arrange": "A"

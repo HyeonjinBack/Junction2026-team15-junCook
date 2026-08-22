@@ -26,16 +26,6 @@ final class TourAPIEndpointTests: XCTestCase {
         XCTAssertEqual(query["serviceKey"], "test-service-key")
     }
 
-    func testRiverEndpointUsesRiverCategory() throws {
-        let endpoint = try TourAPIEndpoint.rivers(serviceKey: "test-service-key")
-
-        let request = try endpoint.makeURLrequest()
-        let query = try queryDictionary(from: request)
-
-        XCTAssertEqual(query["areaCode"], "35")
-        XCTAssertEqual(query["cat3"], "A01011800")
-    }
-
     func testEndpointThrowsWhenServiceKeyIsMissing() {
         XCTAssertThrowsError(try TourAPIEndpoint.valleys(serviceKey: nil)) { error in
             guard case NetworkError.invalidAPIKey = error else {
