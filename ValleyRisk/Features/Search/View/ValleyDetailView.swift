@@ -178,7 +178,7 @@ struct ValleyDetailView: View {
                     Spacer()
 
                     Text(metric.value)
-                        .font(.pretendard(.semiBold, size: 16))
+                        .font(.pretendard(metric.label == "수위" ? .semiBold : .medium, size: 16))
                         .foregroundStyle(metric.label == "수위" ? Color.appBlue : Color.appGray700)
 
                     if let detailText = metric.detail {
