@@ -17,6 +17,12 @@ protocol Requestable {
 }
 
 extension Requestable {
+    private var queryValueAllowedCharacters: CharacterSet {
+        var allowedCharacters = CharacterSet.alphanumerics
+        allowedCharacters.insert(charactersIn: "-._~")
+        return allowedCharacters
+    }
+
     private func getQueryParameters() throws -> [URLQueryItem]? {
         guard let queryParameters else {
             return nil
@@ -62,7 +68,16 @@ extension Requestable {
         }
         
         if let queryItems = try getQueryParameters() {
-            urlComponent.queryItems = queryItems
+            urlComponent.percentEncodedQueryItems = queryItems.map { item in
+                URLQueryItem(
+                    name: item.name.addingPercentEncoding(
+                        withAllowedCharacters: queryValueAllowedCharacters
+                    ) ?? item.name,
+                    value: item.value?.addingPercentEncoding(
+                        withAllowedCharacters: queryValueAllowedCharacters
+                    )
+                )
+            }
         }
         
         guard let url = urlComponent.url else { throw NetworkError.invalidURL }

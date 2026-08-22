@@ -53,4 +53,23 @@ final class ValleyRiskTests: XCTestCase {
 
         XCTAssertEqual(decodedKey, "abc+def/ghi=")
     }
+
+    func testKMAConfigurationReturnsDecodedKeys() {
+        let infoDictionary: [String: Any] = [
+            AppConfiguration.Key.kmaForecastServiceKey.rawValue: "forecast%2Bkey%3D",
+            AppConfiguration.Key.kmaAPIHubAuthKey.rawValue: "hub%2Bkey%3D"
+        ]
+
+        let forecastKey = AppConfiguration.decodedValue(
+            for: .kmaForecastServiceKey,
+            infoDictionary: infoDictionary
+        )
+        let hubKey = AppConfiguration.decodedValue(
+            for: .kmaAPIHubAuthKey,
+            infoDictionary: infoDictionary
+        )
+
+        XCTAssertEqual(forecastKey, "forecast+key=")
+        XCTAssertEqual(hubKey, "hub+key=")
+    }
 }

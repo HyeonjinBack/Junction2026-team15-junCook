@@ -34,6 +34,14 @@ final class TourAPIEndpointTests: XCTestCase {
         }
     }
 
+    func testServiceKeyReservedCharactersArePercentEncoded() throws {
+        let endpoint = try TourAPIEndpoint.valleys(serviceKey: "abc+def/ghi=")
+        let request = try endpoint.makeURLrequest()
+        let percentEncodedQuery = try XCTUnwrap(request.url?.query(percentEncoded: true))
+
+        XCTAssertTrue(percentEncodedQuery.contains("serviceKey=abc%2Bdef%2Fghi%3D"))
+    }
+
     private func queryDictionary(from request: URLRequest) throws -> [String: String] {
         let url = try XCTUnwrap(request.url)
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
