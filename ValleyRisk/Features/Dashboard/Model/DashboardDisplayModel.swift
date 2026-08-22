@@ -6,8 +6,20 @@
 import Foundation
 import SwiftUI
 
+/// 평균 수위의 하루 추세입니다. 헤드라인 문구 색과 게이지 채움에 씁니다.
+enum WaterTrendDirection: String, Codable, Equatable {
+    case rising
+    case falling
+    case steady
+}
+
+extension WaterTrendDirection {
+    /// 헤드라인 강조 색입니다. 추세와 무관하게 파랑으로 통일합니다. (사용자 결정 2026-08-23)
+    var color: Color { .appBlue }
+}
+
 /// 상승/하강/유지 요약 칩 하나의 표시 값입니다.
-struct TrendChipDisplay: Identifiable, Equatable {
+struct TrendChipDisplay: Identifiable, Equatable, Codable {
     let label: String
     let count: Int
 
@@ -16,11 +28,11 @@ struct TrendChipDisplay: Identifiable, Equatable {
 }
 
 /// 대시보드 상단(날짜·타이틀·게이지·칩·갱신 시각) 표시 값입니다.
-struct DashboardSummaryDisplay: Equatable {
+struct DashboardSummaryDisplay: Equatable, Codable {
     let dateText: String
     let headlinePrefix: String
     let headlineHighlight: String
-    let headlineHighlightColor: Color
+    let trend: WaterTrendDirection
     let headlineSuffix: String
     let gaugeFillRatio: CGFloat
     let levelDeltaText: String
@@ -29,7 +41,7 @@ struct DashboardSummaryDisplay: Equatable {
 }
 
 /// 계곡 카드의 라벨-값 한 행입니다. value는 SemiBold, detail은 Medium으로 그립니다.
-struct MetricDisplay: Identifiable, Equatable {
+struct MetricDisplay: Identifiable, Equatable, Codable {
     let label: String
     let value: String
     let detail: String?
@@ -44,7 +56,7 @@ struct MetricDisplay: Identifiable, Equatable {
 }
 
 /// 위험 계곡 카드 하나의 표시 값입니다.
-struct RiskValleyCardDisplay: Identifiable, Equatable {
+struct RiskValleyCardDisplay: Identifiable, Equatable, Codable {
     let id: String
     let name: String
     let riskGrade: RiskGrade

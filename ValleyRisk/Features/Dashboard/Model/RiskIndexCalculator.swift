@@ -90,7 +90,7 @@ nonisolated enum RiskIndexCalculator {
 }
 
 /// DHRI 등급입니다. 표기는 예보성 어휘를 배제합니다. (기상법 제17조 대응)
-nonisolated enum RiskGrade: Equatable, Hashable {
+nonisolated enum RiskGrade: String, Codable, Equatable, Hashable {
     case safe
     case caution
     case danger

@@ -62,9 +62,12 @@ nonisolated struct RescueFacilityStore {
         }
     }
 
-    static func loadFromBundle(bundle: Bundle = .main) -> RescueFacilityStore? {
+    static func loadFromBundle(
+        resource: String = "RescueFacilities",
+        bundle: Bundle = .main
+    ) -> RescueFacilityStore? {
         guard
-            let url = bundle.url(forResource: "RescueFacilities", withExtension: "json"),
+            let url = bundle.url(forResource: resource, withExtension: "json"),
             let data = try? Data(contentsOf: url)
         else {
             return nil
@@ -73,14 +76,16 @@ nonisolated struct RescueFacilityStore {
         return try? RescueFacilityStore(data: data)
     }
 
-    /// 좌표 반경 안에 있는 특정 시설의 좌표 목록입니다. 상세 화면 지도 핀에 씁니다.
+    /// 좌표 반경 안에 있는 시설의 좌표 목록입니다. 상세 화면 지도 핀에 씁니다.
+    ///
+    /// category가 nil이면 종류를 가리지 않고 모두 돌려줍니다.
     func coordinates(
         near coordinate: GeoCoordinate,
-        category: String = "인명구조함",
+        category: String? = "인명구조함",
         radiusKilometers: Double = RescueFacilityStore.defaultRadiusKilometers
     ) -> [GeoCoordinate] {
         facilities
-            .filter { $0.category == category }
+            .filter { category == nil || $0.category == category }
             .filter {
                 NearestStationFinder.distanceInKilometers(from: coordinate, to: $0.coordinate)
                     <= radiusKilometers

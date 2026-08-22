@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// 지역(시군) 필터 칩 가로 스크롤 줄입니다.
+/// 지역(시군) 필터 칩 가로 스크롤 줄입니다. (선택=파랑 채움, 비선택=연회색 채움)
 struct RegionFilterChips: View {
     let regions: [String]
     @Binding var selectedRegion: String
@@ -28,18 +28,12 @@ struct RegionFilterChips: View {
             selectedRegion = region
         } label: {
             Text(region)
-                .font(.pretendard(.medium, size: 16))
+                .font(.pretendard(.semiBold, size: 16))
                 .kerning(-0.4)
-                .foregroundStyle(isSelected ? Color.appBlue : Color.appGray400)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background {
-                    if isSelected {
-                        Capsule().fill(Color(hex: 0x0088FF, opacity: 0.2))
-                    } else {
-                        Capsule().stroke(Color.appGray300, lineWidth: 1)
-                    }
-                }
+                .foregroundStyle(isSelected ? .white : Color.appGray400)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(isSelected ? Color.appBlue : Color.appBg))
         }
         .buttonStyle(.plain)
     }
@@ -48,4 +42,6 @@ struct RegionFilterChips: View {
 #Preview {
     @Previewable @State var selected = "포항"
     return RegionFilterChips(regions: SearchMockData.regions, selectedRegion: $selected)
+        .padding(.vertical)
+        .background(Color.white)
 }

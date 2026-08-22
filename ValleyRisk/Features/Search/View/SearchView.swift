@@ -5,21 +5,23 @@
 
 import SwiftUI
 
-/// 검색 탭 화면입니다. (Figma Card list 185:954)
+/// 검색 탭 화면입니다. (Figma Card list 235:4883)
+///
+/// 상단 흰 블록(타이틀·서치바·지역 칩)은 고정이고 리스트만 스크롤됩니다.
 struct SearchView: View {
     var items: [ValleyListItemDisplay] = SearchMockData.items
     var regions: [String] = SearchMockData.regions
     var detailProvider: (ValleyListItemDisplay) -> ValleyDetailDisplay = { SearchMockData.detail(for: $0) }
 
-    @State private var query = ""
     @State private var selectedRegion = SearchListFilter.allRegions
     @State private var sortAscending = false
+    @State private var isSearchPresented = false
     @State private var navigationPath: [ValleyListItemDisplay] = []
 
     private var filteredItems: [ValleyListItemDisplay] {
         SearchListFilter.apply(
             items,
-            query: query,
+            query: "",
             region: selectedRegion,
             ascending: sortAscending
         )
@@ -27,24 +29,11 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    DashboardTopBar(onSettingsTap: {})
-                        .padding(.horizontal, 24)
-                        .padding(.top, 16)
+            VStack(spacing: 0) {
+                header
 
-                    ValleySearchBar(text: $query)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 24)
-
-                    RegionFilterChips(regions: regions, selectedRegion: $selectedRegion)
-                        .padding(.top, 14)
-
-                    listHeader
-                        .padding(.horizontal, 24)
-                        .padding(.top, 32)
-
-                    LazyVStack(spacing: 8) {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 12) {
                         ForEach(filteredItems) { item in
                             NavigationLink(value: item) {
                                 ValleyListRow(item: item)
@@ -52,50 +41,69 @@ struct SearchView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 23)
-                    .padding(.top, 16)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 24)
+                    .padding(.bottom, 24)
                 }
-                .padding(.bottom, 24)
             }
+            .toolbar(.hidden, for: .tabBar)
             .background(
-                LinearGradient(
-                    colors: [.white, .appBg],
-                    startPoint: .top,
-                    endPoint: UnitPoint(x: 0.5, y: 0.64)
-                )
-                .ignoresSafeArea()
+                LinearGradient(colors: [.white, .appBg], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
             )
             .navigationDestination(for: ValleyListItemDisplay.self) { item in
                 ValleyDetailView(detail: detailProvider(item))
             }
+            .navigationDestination(isPresented: $isSearchPresented) {
+                ValleySearchInputView(items: items)
+            }
         }
     }
 
-    private var listHeader: some View {
-        HStack {
-            Text("계곡 목록")
-                .font(.pretendard(.semiBold, size: 20))
-                .kerning(-0.5)
-                .foregroundStyle(.black)
+    /// 타이틀·정렬 버튼·서치바·지역 칩이 담긴 상단 흰 블록입니다.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center) {
+                Text("계곡 찾기")
+                    .font(.pretendard(.semiBold, size: 28))
+                    .kerning(-0.7)
+                    .foregroundStyle(.black)
 
-            Spacer()
+                Spacer()
 
-            Button {
-                sortAscending.toggle()
-            } label: {
-                HStack(spacing: 0) {
-                    Text("위험도순")
-                        .font(.pretendard(.medium, size: 16))
-                        .kerning(-0.4)
+                Button {
+                    sortAscending.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("위험도순")
+                            .font(.pretendard(.medium, size: 16))
+                            .kerning(-0.4)
 
-                    Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.leading, 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(Color.appGray400)
                 }
-                .foregroundStyle(Color.appGray400)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+
+            ValleySearchBarButton {
+                isSearchPresented = true
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+
+            RegionFilterChips(regions: regions, selectedRegion: $selectedRegion)
+                .padding(.top, 16)
+                .padding(.bottom, 16)
         }
+        .background(
+            Color.white
+                .ignoresSafeArea(edges: .top)
+                .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
+        )
     }
 }
 

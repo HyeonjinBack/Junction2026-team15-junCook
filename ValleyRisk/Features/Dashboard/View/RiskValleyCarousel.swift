@@ -11,7 +11,7 @@ struct RiskValleyCarousel: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 ForEach(cards) { card in
                     RiskValleyCard(card: card)
                 }
@@ -20,7 +20,7 @@ struct RiskValleyCarousel: View {
             .padding(.vertical, 12)
         }
         .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.horizontal, 24, for: .scrollContent)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
     }
 }
 

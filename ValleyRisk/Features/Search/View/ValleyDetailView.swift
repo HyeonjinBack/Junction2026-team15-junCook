@@ -64,10 +64,26 @@ struct ValleyDetailView: View {
             .padding(.bottom, 40)
         }
         .ignoresSafeArea(edges: .top)
+        .toolbar(.hidden, for: .tabBar)
         .background(Color.white)
     }
 
+    /// 위로 당기면 빈 공간 대신 사진이 늘어나는 스트레치 헤더입니다.
     private var hero: some View {
+        GeometryReader { geometry in
+            let stretch = max(0, geometry.frame(in: .global).minY)
+
+            heroContent
+                .frame(width: geometry.size.width, height: 254 + stretch)
+                .clipShape(
+                    UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous)
+                )
+                .offset(y: -stretch)
+        }
+        .frame(height: 254)
+    }
+
+    private var heroContent: some View {
         Group {
             if let imageURL = detail.heroImageURL {
                 AsyncImage(url: imageURL) { image in
@@ -81,11 +97,7 @@ struct ValleyDetailView: View {
                 heroPlaceholder
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 254)
-        .clipShape(
-            UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous)
-        )
+        .clipped()
     }
 
     private var heroPlaceholder: some View {
@@ -108,6 +120,7 @@ struct ValleyDetailView: View {
                     HStack(spacing: 0) {
                         Text(metric.value)
                             .font(.pretendard(.semiBold, size: 16))
+                            .foregroundStyle(metric.label == "수위" ? Color.appBlue : Color.appGray700)
 
                         if let detailText = metric.detail {
                             Text(detailText)

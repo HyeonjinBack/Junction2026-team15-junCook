@@ -36,17 +36,55 @@ final class ContentViewModel: ObservableObject {
     private var cachedWaterLevelStations: [WaterLevelStationDTO]?
     /// 인명구조함·위험표지판 번들 데이터입니다. 한 번만 로드합니다.
     private lazy var rescueFacilityStore = RescueFacilityStore.loadFromBundle()
+    /// 소방서·119안전센터 좌표 번들 데이터입니다. "인근 구조 인력"에 씁니다.
+    private lazy var fireStationStore = RescueFacilityStore.loadFromBundle(resource: "FireStations")
+    /// 구조 인력(안전센터)은 출동 거리를 고려해 구조함보다 넓은 반경을 씁니다. 단위는 km입니다.
+    private static let rescuerRadiusKilometers: Double = 10
+
+    /// 홈 카드를 "내 근처" 순으로 정렬하기 위한 현재 위치 공급자입니다.
+    private let locationProvider: LocationProvider
+    private var locationCancellable: AnyCancellable?
+    /// 위치가 요약보다 늦게 도착하면 API 재호출 없이 카드만 다시 매핑하기 위한 입력 보관입니다.
+    private var lastCardInputs: CardMappingInputs?
+
+    private struct CardMappingInputs {
+        let valleys: [ValleyPoint]
+        let samples: [WeatherGridSample]
+        let water: RegionWaterLevelSummary?
+        let rain: RegionRainfallSummary?
+        let depth: RegionWaterPlaySummary?
+        let floodStatuses: [String: FloodForecastStatus]?
+    }
 
     init(
         networkClient: NetworkClient? = nil,
         geminiRiskChatService: GeminiRiskChatService? = nil,
-        waterPlayCache: WaterPlayAreaCache = WaterPlayAreaCache(sidoName: ContentViewModel.targetSidoName)
+        waterPlayCache: WaterPlayAreaCache = WaterPlayAreaCache(sidoName: ContentViewModel.targetSidoName),
+        locationProvider: LocationProvider? = nil
     ) {
         let networkClient = networkClient ?? NetworkClient()
         self.networkClient = networkClient
         self.geminiRiskChatService = geminiRiskChatService
             ?? GeminiRiskChatService(networkClient: networkClient)
         self.waterPlayCache = waterPlayCache
+        self.locationProvider = locationProvider ?? LocationProvider()
+
+        // 위치가 늦게 도착하면 이미 받아 둔 요약으로 카드만 다시 정렬합니다.
+        locationCancellable = self.locationProvider.$coordinate
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] coordinate in
+                self?.remapRiskCards(userLocation: coordinate)
+            }
+
+        // 직전 실행의 데이터를 즉시 보여줍니다(stale-while-revalidate). 최초 설치에만 스켈레톤이 뜹니다.
+        if let snapshot = DashboardSnapshotStore.load() {
+            dashboardSummary = snapshot.summary
+            riskValleyCards = snapshot.riskValleyCards
+            searchItems = snapshot.searchItems
+            searchRegions = snapshot.searchRegions
+            searchDetails = snapshot.searchDetails
+        }
     }
 
     /// 향후 챗봇 화면에서 계산이 끝난 스냅샷과 질문을 전달하는 진입점입니다.
@@ -708,6 +746,8 @@ extension ContentViewModel {
         isLoadingSummary = true
         defer { isLoadingSummary = false }
 
+        locationProvider.request()
+
         let valleys: [ValleyPoint]
 
         do {
@@ -725,20 +765,41 @@ extension ContentViewModel {
             return
         }
 
+        let fetchStartedAt = Date()
         let issueTime = KMARequestTime.latestTenMinuteGrid()
-        let samples = await fetchWeatherSamples(for: valleys, issueTime: issueTime)
+
+        // 60분/하루 수위 조회가 관측소 제원을 공유하므로 캐시를 먼저 채워 중복 호출을 막습니다.
+        _ = try? await waterLevelStations()
+
+        // 서로 독립인 조회를 동시에 던져 로딩 시간을 가장 느린 하나로 줄입니다.
+        async let samplesTask = fetchWeatherSamples(for: valleys, issueTime: issueTime)
+        async let waterTask = fetchWaterLevelSummary(for: valleys)
+        async let dailyWaterTask = fetchDailyWaterLevelSummary(for: valleys)
+        async let rainTask = fetchRainfallSummary(for: valleys)
+        async let depthTask = fetchWaterPlaySummary(for: valleys)
+        async let floodForecastsTask = fetchFloodForecasts()
+
+        let samples = await samplesTask
         let weather = RegionSummaryBuilder.weather(samples: samples)
-        let water = await fetchWaterLevelSummary(for: valleys)
-        let rain = await fetchRainfallSummary(for: valleys)
-        let depth = await fetchWaterPlaySummary(for: valleys)
-        let floodForecasts = await fetchFloodForecasts()
+        let water = await waterTask
+        let rain = await rainTask
+        let depth = await depthTask
+        let floodForecasts = await floodForecastsTask
         let floodStatuses = floodForecasts.map(RegionSummaryBuilder.floodForecastStatuses)
-        let dailyWater = await fetchDailyWaterLevelSummary(for: valleys)
+        let dailyWater = await dailyWaterTask
 
         dashboardSummary = DashboardSummaryMapper.summary(
             now: Date(),
             water: water,
             dailyWater: dailyWater
+        )
+        lastCardInputs = CardMappingInputs(
+            valleys: valleys,
+            samples: samples,
+            water: water,
+            rain: rain,
+            depth: depth,
+            floodStatuses: floodStatuses
         )
         riskValleyCards = DashboardSummaryMapper.riskCards(
             valleys: valleys,
@@ -748,9 +809,21 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses,
             details: valleyDetailByName,
-            facilityTags: { [store = rescueFacilityStore] coordinate in
-                store?.facilityTags(near: coordinate) ?? []
-            }
+            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
+                var tags = rescue?.facilityTags(near: coordinate) ?? []
+                let hasRescuer = fire.map {
+                    !$0.coordinates(
+                        near: coordinate,
+                        category: nil,
+                        radiusKilometers: Self.rescuerRadiusKilometers
+                    ).isEmpty
+                } ?? false
+                if hasRescuer {
+                    tags.append("인근 구조 인력")
+                }
+                return tags
+            },
+            userLocation: locationProvider.coordinate
         )
         searchItems = DashboardSummaryMapper.listItems(
             valleys: valleys,
@@ -760,8 +833,19 @@ extension ContentViewModel {
             depth: depth,
             floodStatuses: floodStatuses,
             details: valleyDetailByName,
-            facilityTags: { [store = rescueFacilityStore] coordinate in
-                store?.facilityTags(near: coordinate) ?? []
+            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
+                var tags = rescue?.facilityTags(near: coordinate) ?? []
+                let hasRescuer = fire.map {
+                    !$0.coordinates(
+                        near: coordinate,
+                        category: nil,
+                        radiusKilometers: Self.rescuerRadiusKilometers
+                    ).isEmpty
+                } ?? false
+                if hasRescuer {
+                    tags.append("인근 구조 인력")
+                }
+                return tags
             }
         )
         searchRegions = DashboardSummaryMapper.regions(from: searchItems)
@@ -775,8 +859,28 @@ extension ContentViewModel {
             details: valleyDetailByName,
             rescueBoxCoordinates: { [store = rescueFacilityStore] coordinate in
                 store?.coordinates(near: coordinate) ?? []
+            },
+            rescuerCoordinates: { [store = fireStationStore] coordinate in
+                store?.coordinates(
+                    near: coordinate,
+                    category: nil,
+                    radiusKilometers: Self.rescuerRadiusKilometers
+                ) ?? []
             }
         )
+        if let summary = dashboardSummary {
+            DashboardSnapshotStore.save(
+                DashboardSnapshot(
+                    savedAt: Date(),
+                    summary: summary,
+                    riskValleyCards: riskValleyCards,
+                    searchItems: searchItems,
+                    searchRegions: searchRegions,
+                    searchDetails: searchDetails
+                )
+            )
+        }
+        print(String(format: "[대시보드] 수집~매핑 %.1f초", Date().timeIntervalSince(fetchStartedAt)))
         printDashboardMapping()
 
         printSummary(
@@ -1164,6 +1268,37 @@ extension ContentViewModel {
 
     // MARK: 출력
 
+    /// 위치가 도착했을 때 보관해 둔 요약 입력으로 홈 카드만 다시 정렬합니다. API 재호출 없음.
+    private func remapRiskCards(userLocation: GeoCoordinate) {
+        guard let inputs = lastCardInputs else { return }
+
+        riskValleyCards = DashboardSummaryMapper.riskCards(
+            valleys: inputs.valleys,
+            samples: inputs.samples,
+            water: inputs.water,
+            rain: inputs.rain,
+            depth: inputs.depth,
+            floodStatuses: inputs.floodStatuses,
+            details: valleyDetailByName,
+            facilityTags: { [rescue = rescueFacilityStore, fire = fireStationStore] coordinate in
+                var tags = rescue?.facilityTags(near: coordinate) ?? []
+                let hasRescuer = fire.map {
+                    !$0.coordinates(
+                        near: coordinate,
+                        category: nil,
+                        radiusKilometers: Self.rescuerRadiusKilometers
+                    ).isEmpty
+                } ?? false
+                if hasRescuer {
+                    tags.append("인근 구조 인력")
+                }
+                return tags
+            },
+            userLocation: userLocation
+        )
+        print("[대시보드] 위치 도착 → 근처 계곡 기준으로 카드 재정렬: " + riskValleyCards.map(\.name).joined(separator: ", "))
+    }
+
     /// 화면(DashBoardView)에 실제로 주입되는 표시 값을 그대로 찍습니다. 화면-데이터 대조용입니다.
     private func printDashboardMapping() {
         guard let summary = dashboardSummary else {
@@ -1179,8 +1314,8 @@ extension ContentViewModel {
             "평균 변화(하루) \(summary.levelDeltaText)"
         )
         print("칩(하루 기준): " + summary.trendChips.map(\.text).joined(separator: " · "))
-        print("검색 리스트 \(searchItems.count)곳 · 지역 \(searchRegions.count - 1)개 · 구조함 보유 상세 \(searchDetails.values.filter { !$0.rescueBoxCoordinates.isEmpty }.count)곳")
-        print("위험 계곡 카드 \(riskValleyCards.count)곳 (DHRI 내림차순):")
+        print("검색 리스트 \(searchItems.count)곳 · 지역 \(searchRegions.count - 1)개 · 구조함 보유 상세 \(searchDetails.values.filter { !$0.rescueBoxCoordinates.isEmpty }.count)곳 · 구조인력 보유 상세 \(searchDetails.values.filter { !$0.rescuerCoordinates.isEmpty }.count)곳")
+        print("계곡 카드 \(riskValleyCards.count)곳 (위치 있으면 가까운 순, 없으면 DHRI순):")
 
         for (index, card) in riskValleyCards.enumerated() {
             let metrics = card.metrics

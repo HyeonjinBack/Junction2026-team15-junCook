@@ -6,7 +6,7 @@
 import Foundation
 
 /// 위도·경도 한 쌍입니다.
-nonisolated struct GeoCoordinate: Equatable, Hashable {
+nonisolated struct GeoCoordinate: Equatable, Hashable, Codable {
     let latitude: Double
     let longitude: Double
 }
