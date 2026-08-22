@@ -8,6 +8,8 @@
 import SwiftUI
 
 struct ChatbotView: View {
+    private static let messageListBottomID = "chatbot-message-list-bottom"
+
     @ObservedObject private var viewModel: ChatbotViewModel
     @FocusState private var isInputFocused: Bool
 
@@ -230,9 +232,12 @@ private extension ChatbotView {
                             .foregroundStyle(Color.appRed)
                             .padding(.horizontal, 24)
                     }
+
+                    Color.clear
+                        .frame(height: 24)
+                        .id(Self.messageListBottomID)
                 }
                 .padding(.top, 28)
-                .padding(.bottom, 18)
             }
             .accessibilityIdentifier("chatbot-message-list")
             .scrollDismissesKeyboard(.interactively)
@@ -242,17 +247,23 @@ private extension ChatbotView {
             .onChange(of: viewModel.messages.last?.text) { _, _ in
                 scrollToLatest(using: proxy, animated: false)
             }
+            .onChange(of: viewModel.errorMessage) { _, _ in
+                scrollToLatest(using: proxy, animated: false)
+            }
         }
     }
 
     func scrollToLatest(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let id = viewModel.messages.last?.id else { return }
-        if animated {
-            withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo(id, anchor: .bottom)
+        Task { @MainActor in
+            await Task.yield()
+
+            if animated {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(Self.messageListBottomID, anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo(Self.messageListBottomID, anchor: .bottom)
             }
-        } else {
-            proxy.scrollTo(id, anchor: .bottom)
         }
     }
 
@@ -397,6 +408,7 @@ private struct ChatbotMessageRow: View {
                         .font(.pretendard(.medium, size: 16))
                         .foregroundStyle(.black)
                         .lineSpacing(6)
+                        .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
             }
