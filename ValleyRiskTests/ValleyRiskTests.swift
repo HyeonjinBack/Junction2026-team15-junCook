@@ -72,4 +72,17 @@ final class ValleyRiskTests: XCTestCase {
         XCTAssertEqual(forecastKey, "forecast+key=")
         XCTAssertEqual(hubKey, "hub+key=")
     }
+
+    func testGeminiConfigurationReturnsRawHeaderKey() {
+        let infoDictionary: [String: Any] = [
+            AppConfiguration.Key.geminiAPIKey.rawValue: "gemini%2Bkey"
+        ]
+
+        let key = AppConfiguration.value(
+            for: .geminiAPIKey,
+            infoDictionary: infoDictionary
+        )
+
+        XCTAssertEqual(key, "gemini%2Bkey")
+    }
 }

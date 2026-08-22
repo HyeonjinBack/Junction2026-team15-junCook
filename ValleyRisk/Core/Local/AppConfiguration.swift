@@ -11,6 +11,7 @@ enum AppConfiguration {
         case kmaForecastServiceKey = "KMA_FORECAST_SERVICE_KEY"
         case kmaAPIHubAuthKey = "KMA_API_HUB_AUTH_KEY"
         case hydrologyServiceKey = "HYDROLOGY_SERVICE_KEY"
+        case geminiAPIKey = "GEMINI_API_KEY"
     }
 
     nonisolated static var tourAPIServiceKey: String? {
@@ -27,6 +28,10 @@ enum AppConfiguration {
 
     nonisolated static var hydrologyServiceKey: String? {
         decodedValue(for: .hydrologyServiceKey)
+    }
+
+    nonisolated static var geminiAPIKey: String? {
+        value(for: .geminiAPIKey)
     }
 
     nonisolated static func tourAPIServiceKey(in infoDictionary: [String: Any]) -> String? {

@@ -27,6 +27,8 @@
 	<string>$(KMA_API_HUB_AUTH_KEY)</string>
 	<key>HYDROLOGY_SERVICE_KEY</key>
 	<string>$(HYDROLOGY_SERVICE_KEY)</string>
+	<key>GEMINI_API_KEY</key>
+	<string>$(GEMINI_API_KEY)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
