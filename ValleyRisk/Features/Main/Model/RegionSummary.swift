@@ -580,3 +580,61 @@ extension RegionSummaryBuilder {
         )
     }
 }
+
+
+// MARK: - 홍수예보
+
+/// 관측소 한 곳의 최신 홍수예보 상태입니다.
+nonisolated struct FloodForecastStatus: Equatable {
+    let stationCode: String
+    let stationName: String?
+    let riverName: String?
+    /// `홍수주의보 발령`, `홍수경보 해제` 같은 예보 종류입니다.
+    let kind: String
+    let announcedAt: String?
+    /// 수위 도달 예상일시입니다.
+    let forecastAt: String?
+
+    /// 지금 발령 중인지 여부입니다.
+    ///
+    /// 같은 목록에 발령과 해제가 섞여 내려오고, 해제도 하나의 발표라 종류로 구분합니다.
+    var isActive: Bool {
+        !kind.contains("해제")
+    }
+}
+
+extension RegionSummaryBuilder {
+    /// 관측소별로 가장 최근 발표만 남깁니다.
+    ///
+    /// 이 API는 최근 24시간치를 한꺼번에 내려주어 한 관측소의 발령과 해제가 같이 옵니다.
+    /// 가장 최근 발표를 봐야 지금 발령 중인지 알 수 있습니다.
+    /// 관측소 코드가 없는 발표는 계곡에 붙일 방법이 없어 제외합니다.
+    static func floodForecastStatuses(_ forecasts: [FloodForecastDTO]) -> [String: FloodForecastStatus] {
+        forecasts.reduce(into: [String: FloodForecastStatus]()) { result, forecast in
+            guard
+                let stationCode = forecast.stationCode,
+                let kind = forecast.kind
+            else {
+                return
+            }
+
+            let status = FloodForecastStatus(
+                stationCode: stationCode,
+                stationName: forecast.stationName,
+                riverName: forecast.riverName,
+                kind: kind,
+                announcedAt: forecast.announcedAt,
+                forecastAt: forecast.forecastAt
+            )
+
+            guard let existing = result[stationCode] else {
+                result[stationCode] = status
+                return
+            }
+
+            if (status.announcedAt ?? "") >= (existing.announcedAt ?? "") {
+                result[stationCode] = status
+            }
+        }
+    }
+}
