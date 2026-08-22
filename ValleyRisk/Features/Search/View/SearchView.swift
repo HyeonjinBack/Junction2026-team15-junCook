@@ -42,7 +42,9 @@ struct SearchView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 24)
-                    .padding(.bottom, 24)
+                    // 커스텀 탭바 높이(약 76pt)에 상단과 같은 간격 24pt를 더해,
+                    // 끝까지 내려도 마지막 카드가 탭바에 가리지 않게 합니다.
+                    .padding(.bottom, 100)
                 }
             }
             .toolbar(.hidden, for: .tabBar)
