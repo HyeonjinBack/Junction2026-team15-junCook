@@ -10,7 +10,12 @@ import Combine
 
 @MainActor
 final class ContentViewModel: ObservableObject {
+    /// 물놀이관리지역을 받아 올 시도입니다.
+    static let targetSidoName = "경상북도"
+
     private let networkClient: NetworkClient
+    /// 물놀이관리지역은 정적 자료이자 호출 수가 가장 많은 조회라 캐시를 끼웁니다.
+    private let waterPlayCache: WaterPlayAreaCache
     private let geminiRiskChatService: GeminiRiskChatService
     private var firstLoadedValley: TourAPIValleyResponseDTO.Valley?
     @Published private(set) var riskSnapshots: [RiskSnapshot] = []
@@ -19,12 +24,14 @@ final class ContentViewModel: ObservableObject {
 
     init(
         networkClient: NetworkClient? = nil,
-        geminiRiskChatService: GeminiRiskChatService? = nil
+        geminiRiskChatService: GeminiRiskChatService? = nil,
+        waterPlayCache: WaterPlayAreaCache = WaterPlayAreaCache(sidoName: ContentViewModel.targetSidoName)
     ) {
         let networkClient = networkClient ?? NetworkClient()
         self.networkClient = networkClient
         self.geminiRiskChatService = geminiRiskChatService
             ?? GeminiRiskChatService(networkClient: networkClient)
+        self.waterPlayCache = waterPlayCache
     }
 
     /// 향후 챗봇 화면에서 계산이 끝난 스냅샷과 질문을 전달하는 진입점입니다.
@@ -670,5 +677,438 @@ final class ContentViewModel: ObservableObject {
             guard !credential.isEmpty else { return masked }
             return masked.replacingOccurrences(of: credential, with: "<redacted>")
         }
+    }
+}
+
+// MARK: - 경상북도 전체 요약
+
+extension ContentViewModel {
+    /// 수위 변화량을 볼 구간입니다. 단위는 분입니다.
+    private var waterLevelWindowMinutes: Int { 60 }
+
+    /// 경상북도 계곡 전체의 기온·풍속·강수형태·수위를 한 번에 집계해 로그로 남깁니다.
+    func fetchGyeongbukSummary() async {
+        let valleys: [ValleyPoint]
+
+        do {
+            valleys = try await fetchValleyPoints()
+        } catch let networkError as NetworkError {
+            print("[요약] 경상북도 계곡 목록 조회 실패: \(networkError.log())")
+            return
+        } catch {
+            print("[요약] 경상북도 계곡 목록 조회 실패: \(maskCredentials("\(error)"))")
+            return
+        }
+
+        guard !valleys.isEmpty else {
+            print("[요약] 좌표가 있는 경상북도 계곡이 없습니다.")
+            return
+        }
+
+        let issueTime = KMARequestTime.latestTenMinuteGrid()
+        let samples = await fetchWeatherSamples(for: valleys, issueTime: issueTime)
+        let weather = RegionSummaryBuilder.weather(samples: samples)
+        let water = await fetchWaterLevelSummary(for: valleys)
+        let depth = await fetchWaterPlaySummary(for: valleys)
+
+        printSummary(issueTime: issueTime, weather: weather, water: water, depth: depth)
+        printValleyDetails(samples: samples, water: water, depth: depth)
+    }
+
+    // MARK: 수집
+
+    private func fetchValleyPoints() async throws -> [ValleyPoint] {
+        let endpoint = try TourAPIEndpoint.valleys(numOfRows: 200)
+        let dto: TourAPIValleyResponseDTO = try await networkClient.request(
+            for: endpoint.makeURLrequest()
+        )
+
+        return (dto.response.body.items?.item ?? []).compactMap { valley in
+            guard
+                let latitude = valley.latitude,
+                let longitude = valley.longitude
+            else {
+                return nil
+            }
+
+            return ValleyPoint(
+                name: valley.title ?? "이름 없음",
+                coordinate: GeoCoordinate(latitude: latitude, longitude: longitude)
+            )
+        }
+    }
+
+    /// 격자는 변수당 한 장이면 전국을 덮으므로 계곡 수와 무관하게 세 번만 받습니다.
+    private func fetchWeatherSamples(
+        for valleys: [ValleyPoint],
+        issueTime: KMARequestTime
+    ) async -> [WeatherGridSample] {
+        async let temperatureGrid = fetchWeatherGrid(.temperature, issueTime: issueTime)
+        async let windSpeedGrid = fetchWeatherGrid(.windSpeed, issueTime: issueTime)
+        async let precipitationGrid = fetchWeatherGrid(.precipitationType, issueTime: issueTime)
+
+        return await RegionSummaryBuilder.weatherSamples(
+            valleys: valleys,
+            temperatureGrid: temperatureGrid,
+            windSpeedGrid: windSpeedGrid,
+            precipitationGrid: precipitationGrid
+        )
+    }
+
+    private func fetchWeatherGrid(
+        _ variable: KMAAPIHubEndpoint.WeatherVariable,
+        issueTime: KMARequestTime
+    ) async -> KMAHubASCIIGridDTO? {
+        do {
+            let endpoint = try KMAAPIHubEndpoint.tenMinuteObservation(
+                issueTime: issueTime,
+                variable: variable
+            )
+            let text = try await networkClient.requestText(for: endpoint.makeURLrequest())
+            return try KMAHubASCIIGridDTO(text: text)
+        } catch let networkError as NetworkError {
+            print("[요약] \(variable.rawValue) 격자 조회 실패: \(networkError.log())")
+            return nil
+        } catch {
+            print("[요약] \(variable.rawValue) 격자 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
+    /// 관측소 제원을 받은 뒤, 계곡에 걸린 관측소만 골라 시계열을 조회합니다.
+    ///
+    /// 최신값 하나만 받는 전 관측소 조회로는 변화량을 알 수 없어 관측소별 기간 조회를 씁니다.
+    /// 여러 계곡이 같은 관측소를 쓰는 일이 흔해, 중복을 걸러 내면 호출 수가 줄어듭니다.
+    private func fetchWaterLevelSummary(for valleys: [ValleyPoint]) async -> RegionWaterLevelSummary? {
+        do {
+            let stations: [WaterLevelStationDTO] = try await fetchHydrology(
+                HydrologyEndpoint.stationList(.waterLevel)
+            )
+            let gyeongbukStations = stations.filter(\.isGyeongbuk)
+            let stationCodes = RegionSummaryBuilder.nearestStationCodes(
+                valleys: valleys,
+                stations: gyeongbukStations
+            )
+            let trends = await fetchWaterLevelTrends(stationCodes: stationCodes)
+
+            return RegionSummaryBuilder.waterLevel(
+                valleys: valleys,
+                stations: gyeongbukStations,
+                trends: trends
+            )
+        } catch let networkError as NetworkError {
+            print("[요약] 수위 자료 조회 실패: \(maskCredentials(networkError.log()))")
+            return nil
+        } catch {
+            print("[요약] 수위 자료 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
+    /// 관측소별 최근 한 시간 수위를 동시에 받습니다.
+    private func fetchWaterLevelTrends(stationCodes: [String]) async -> [String: WaterLevelTrend] {
+        let startTime = KMARequestTime.latestTenMinuteGrid(delayMinutes: waterLevelWindowMinutes + 20)
+        let endTime = KMARequestTime.latestTenMinuteGrid()
+
+        return await withTaskGroup(of: WaterLevelTrend?.self) { group in
+            for stationCode in stationCodes {
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+
+                    guard let endpoint = try? HydrologyEndpoint.observations(
+                        .waterLevel,
+                        stationCode: stationCode,
+                        from: startTime,
+                        to: endTime
+                    ) else {
+                        return nil
+                    }
+
+                    let observations: [WaterLevelObservationDTO]? = try? await self.fetchHydrology(endpoint)
+                    guard let observations else { return nil }
+
+                    return WaterLevelTrend(stationCode: stationCode, observations: observations)
+                }
+            }
+
+            return await group.reduce(into: [String: WaterLevelTrend]()) { result, trend in
+                guard let trend else { return }
+                result[trend.stationCode] = trend
+            }
+        }
+    }
+
+    /// 계곡별 수심을 붙입니다. 캐시가 살아 있으면 네트워크를 타지 않습니다.
+    private func fetchWaterPlaySummary(for valleys: [ValleyPoint]) async -> RegionWaterPlaySummary? {
+        guard let areas = await loadWaterPlayAreas() else { return nil }
+
+        let matches = RegionSummaryBuilder.waterPlay(valleys: valleys, areas: areas)
+        return RegionSummaryBuilder.waterPlaySummary(matches: matches, valleys: valleys)
+    }
+
+    /// 물놀이관리지역 목록을 캐시에서 읽고, 없으면 받아서 캐시에 넣습니다.
+    private func loadWaterPlayAreas() async -> [WaterPlayAreaDTO]? {
+        if let cachedAreas = waterPlayCache.load() {
+            print("[요약] 물놀이관리지역 캐시 사용: \(cachedAreas.count)곳 (네트워크 호출 없음)")
+            return cachedAreas
+        }
+
+        guard let areas = await fetchAllWaterPlayAreas() else { return nil }
+
+        waterPlayCache.save(areas)
+        return areas
+    }
+
+    /// 시도 단위로만 조회되므로 전부 받아 온 뒤, 계곡에 해당하는 지점만 골라냅니다.
+    ///
+    /// 한 페이지에 10건씩만 내려오고 페이지 크기를 바꿀 수 없어, 경상북도 240곳이면 24번을 불러야 합니다.
+    /// 첫 페이지로 전체 건수를 안 뒤 나머지 페이지를 한꺼번에 받습니다.
+    private func fetchAllWaterPlayAreas() async -> [WaterPlayAreaDTO]? {
+        do {
+            let firstPage = try await fetchWaterPlayPage(pageIndex: 1, totalCount: 0)
+            guard firstPage.totalCount > 0 else {
+                print("[요약] 물놀이관리지역 자료가 없습니다.")
+                return nil
+            }
+
+            let pageSize = max(firstPage.result.count, 1)
+            let pageCount = (firstPage.totalCount + pageSize - 1) / pageSize
+            var areas = firstPage.result
+
+            if pageCount > 1 {
+                areas += await withTaskGroup(of: [WaterPlayAreaDTO].self) { group in
+                    for pageIndex in 2...pageCount {
+                        group.addTask { [weak self] in
+                            guard let self else { return [] }
+                            let page = try? await self.fetchWaterPlayPage(
+                                pageIndex: pageIndex,
+                                totalCount: firstPage.totalCount
+                            )
+                            return page?.result ?? []
+                        }
+                    }
+
+                    return await group.reduce(into: [WaterPlayAreaDTO]()) { $0 += $1 }
+                }
+            }
+
+            print("[요약] 물놀이관리지역 새로 받음: \(areas.count)곳 (\(pageCount)회 호출, 하루 동안 캐시)")
+            return areas
+        } catch let networkError as NetworkError {
+            print("[요약] 물놀이관리지역 조회 실패: \(networkError.log())")
+            return nil
+        } catch {
+            print("[요약] 물놀이관리지역 조회 실패: \(maskCredentials("\(error)"))")
+            return nil
+        }
+    }
+
+    private func fetchWaterPlayPage(pageIndex: Int, totalCount: Int) async throws -> WaterPlayResponseDTO {
+        let endpoint = WaterPlayEndpoint.managedAreas(
+            sidoName: Self.targetSidoName,
+            pageIndex: pageIndex,
+            totalCount: totalCount
+        )
+        return try await networkClient.request(for: endpoint.makeURLrequest())
+    }
+
+    // MARK: 출력
+
+    private func printSummary(
+        issueTime: KMARequestTime,
+        weather: RegionWeatherSummary,
+        water: RegionWaterLevelSummary?,
+        depth: RegionWaterPlaySummary?
+    ) {
+        print("\n========== 경상북도 계곡 실황 요약 ==========")
+        print("기준시각: \(readableTime(issueTime)) (10분 실황)")
+        print("대상 계곡: \(weather.pointCount)곳")
+        print("")
+        print("기온 평균      \(measurementLine(weather.temperature, unit: "℃"))")
+        print("풍속 평균      \(measurementLine(weather.windSpeed, unit: "m/s"))")
+        print("강수형태       \(precipitationLine(weather.precipitation))")
+
+        if let water {
+            print("수위 평균      \(measurementLine(water.level, unit: "m", fractionDigits: 2))")
+            print("주의수위 대비  \(ratioLine(water.attentionRatio))")
+            print("수위 변화      \(changeLine(water))")
+        } else {
+            print("수위 평균      조회 실패")
+        }
+
+        if let depth {
+            print("수심 얕은 곳   \(measurementLine(depth.averageDepth, unit: "m"))")
+            print("수심 깊은 곳   \(measurementLine(depth.maximumDepth, unit: "m"))")
+            print("위험지역 \(depth.dangerZoneCount)곳 · 얕아 보이나 깊은 구간 있음 \(depth.deceptiveCount)곳")
+        } else {
+            print("수심           조회 실패")
+        }
+
+        if let water, !water.unmatchedValleyNames.isEmpty {
+            let radius = Int(NearestStationFinder.defaultMaximumDistance)
+            print("반경 \(radius)km 안 수위관측소 없음: \(water.unmatchedValleyNames.joined(separator: ", "))")
+        }
+
+        if let depth, !depth.unmatchedValleyNames.isEmpty {
+            let radius = Int(RegionSummaryBuilder.waterPlayMaximumDistance)
+            print("반경 \(radius)km 안 물놀이지점 없음: \(depth.unmatchedValleyNames.joined(separator: ", "))")
+        }
+
+        print("==========================================")
+    }
+
+    private func printValleyDetails(
+        samples: [WeatherGridSample],
+        water: RegionWaterLevelSummary?,
+        depth: RegionWaterPlaySummary?
+    ) {
+        let waterByValley = (water?.matches ?? []).reduce(into: [String: ValleyWaterLevel]()) { result, match in
+            result[match.valleyName] = match
+        }
+        let depthByValley = (depth?.matches ?? []).reduce(into: [String: ValleyWaterPlay]()) { result, match in
+            result[match.valleyName] = match
+        }
+
+        print("\n---------- 계곡별 상세 ----------")
+        for (index, sample) in samples.enumerated() {
+            print(
+                """
+
+                [\(index + 1)] \(sample.valleyName) (격자 \(sample.gridX),\(sample.gridY))
+                기온 \(number(sample.temperature, unit: "℃")) | \
+                풍속 \(number(sample.windSpeed, unit: "m/s")) | \
+                강수형태 \(sample.precipitationType?.label ?? "값 없음")
+                """
+            )
+
+            if let match = waterByValley[sample.valleyName] {
+                let ratio = match.attentionRatio.map { "주의수위 대비 \(Int(($0 * 100).rounded()))%" }
+                    ?? "기준수위 미설정"
+                let observed = match.observedAt.map { " | \(clockTime($0)) 관측" } ?? ""
+                print(
+                    "수위 \(number(match.waterLevel, unit: "m", fractionDigits: 2)) " +
+                    "\(changeMark(match.change)) | \(ratio) | " +
+                    "\(match.stationName) \(number(match.distance, unit: "km"))\(observed)"
+                )
+            } else {
+                print("수위 반경 밖")
+            }
+
+            if let match = depthByValley[sample.valleyName] {
+                let flags = [
+                    match.isDangerZone ? "위험지역" : nil,
+                    match.isDeceptive ? "얕아 보이나 깊은 구간" : nil
+                ]
+                .compactMap { $0 }
+                .joined(separator: " · ")
+
+                print(
+                    "수심 얕은 곳 \(number(match.averageDepth, unit: "m")) / " +
+                    "깊은 곳 \(number(match.maximumDepth, unit: "m"))" +
+                    (flags.isEmpty ? "" : " | \(flags)") +
+                    " | \(match.areaName) \(number(match.distance, unit: "km"))"
+                )
+            } else {
+                print("수심 반경 밖")
+            }
+        }
+        print("--------------------------------")
+    }
+
+    // MARK: 포맷
+
+    private func readableTime(_ time: KMARequestTime) -> String {
+        let date = time.date
+        let clock = time.time
+
+        guard date.count == 8, clock.count == 4 else {
+            return time.dateTime
+        }
+
+        let year = date.prefix(4)
+        let month = date.dropFirst(4).prefix(2)
+        let day = date.suffix(2)
+        return "\(year)-\(month)-\(day) \(clock.prefix(2)):\(clock.suffix(2))"
+    }
+
+    private func measurementLine(
+        _ summary: MeasurementSummary,
+        unit: String,
+        fractionDigits: Int = 1
+    ) -> String {
+        guard summary.average != nil else {
+            return "값 없음"
+        }
+
+        let range = [summary.minimum, summary.maximum]
+            .compactMap { $0 }
+            .map { String(format: "%.\(fractionDigits)f", $0) }
+            .joined(separator: " ~ ")
+
+        return "\(number(summary.average, unit: unit, fractionDigits: fractionDigits))" +
+            "  (\(range), \(summary.count)곳)"
+    }
+
+    private func ratioLine(_ summary: MeasurementSummary) -> String {
+        guard let average = summary.average else {
+            return "기준수위를 가진 관측소 없음"
+        }
+
+        return "\(Int((average * 100).rounded()))%  (\(summary.count)곳 기준)"
+    }
+
+    private func precipitationLine(_ summary: PrecipitationSummary) -> String {
+        guard let dominant = summary.dominant else {
+            return "값 없음"
+        }
+
+        let distribution = summary.distribution
+            .map { "\($0.type.label) \($0.count)곳" }
+            .joined(separator: " · ")
+
+        return "\(dominant.label)  (\(distribution) / 강수 \(summary.precipitatingCount)곳)"
+    }
+
+    /// 요약용 수위 변화 한 줄입니다.
+    private func changeLine(_ water: RegionWaterLevelSummary) -> String {
+        guard let average = water.change.average else {
+            return "변화량을 잰 관측소 없음"
+        }
+
+        let range = [water.change.minimum, water.change.maximum]
+            .compactMap { $0 }
+            .map { String(format: "%+.2f", $0) }
+            .joined(separator: " ~ ")
+
+        return String(format: "%+.2fm", average) +
+            "  (\(range), \(water.change.count)곳 / 최근 \(waterLevelWindowMinutes)분)" +
+            "  상승 \(water.risingCount) · 하강 \(water.fallingCount) · 유지 \(water.steadyCount)"
+    }
+
+    /// 계곡별 상세용 변화량 표시입니다. 오르내림을 기호로 먼저 보여 줍니다.
+    private func changeMark(_ change: Double?) -> String {
+        guard let change else {
+            return "(변화량 없음)"
+        }
+
+        guard change != 0 else {
+            return "(변화 없음/\(waterLevelWindowMinutes)분)"
+        }
+
+        let symbol = change > 0 ? "▲" : "▼"
+        return String(format: "(%@%+.2fm/%d분)", symbol, change, waterLevelWindowMinutes)
+    }
+
+    /// `yyyyMMddHHmm`에서 시:분만 꺼냅니다.
+    private func clockTime(_ timestamp: String) -> String {
+        guard timestamp.count >= 12 else { return timestamp }
+
+        let clock = timestamp.suffix(4)
+        return "\(clock.prefix(2)):\(clock.suffix(2))"
+    }
+
+    private func number(_ value: Double?, unit: String, fractionDigits: Int = 1) -> String {
+        guard let value else { return "값 없음" }
+        return String(format: "%.\(fractionDigits)f", value) + unit
     }
 }
