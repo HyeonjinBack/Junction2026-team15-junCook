@@ -101,7 +101,7 @@ struct ValleyDetailView: View {
     private var heroContent: some View {
         Group {
             if let imageURL = detail.heroImageURL {
-                AsyncImage(url: imageURL) { image in
+                CachedAsyncImage(url: imageURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     heroPlaceholder
