@@ -9,28 +9,48 @@ import XCTest
 @testable import ValleyRisk
 
 final class ValleyRiskTests: XCTestCase {
+    func testAppConfigurationReturnsConfiguredValue() {
+        let infoDictionary: [String: Any] = [
+            AppConfiguration.Key.tourAPIServiceKey.rawValue: "tour-api-key"
+        ]
 
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
+        let value = AppConfiguration.value(
+            for: .tourAPIServiceKey,
+            infoDictionary: infoDictionary
+        )
+
+        XCTAssertEqual(value, "tour-api-key")
     }
 
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
+    func testAppConfigurationReturnsNilForMissingValue() {
+        let value = AppConfiguration.value(
+            for: .tourAPIServiceKey,
+            infoDictionary: [:]
+        )
+
+        XCTAssertNil(value)
     }
 
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
+    func testAppConfigurationReturnsNilForUnexpandedBuildSetting() {
+        let infoDictionary: [String: Any] = [
+            AppConfiguration.Key.tourAPIServiceKey.rawValue: "$(TOUR_API_SERVICE_KEY)"
+        ]
+
+        let value = AppConfiguration.value(
+            for: .tourAPIServiceKey,
+            infoDictionary: infoDictionary
+        )
+
+        XCTAssertNil(value)
     }
 
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        measure {
-            // Put the code you want to measure the time of here.
-        }
-    }
+    func testTourAPIServiceKeyDecodesEncodedValue() {
+        let infoDictionary: [String: Any] = [
+            AppConfiguration.Key.tourAPIServiceKey.rawValue: "abc%2Bdef%2Fghi%3D"
+        ]
 
+        let decodedKey = AppConfiguration.tourAPIServiceKey(in: infoDictionary)
+
+        XCTAssertEqual(decodedKey, "abc+def/ghi=")
+    }
 }
