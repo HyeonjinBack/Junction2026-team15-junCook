@@ -25,6 +25,8 @@
 	<string>$(KMA_FORECAST_SERVICE_KEY)</string>
 	<key>KMA_API_HUB_AUTH_KEY</key>
 	<string>$(KMA_API_HUB_AUTH_KEY)</string>
+	<key>HYDROLOGY_SERVICE_KEY</key>
+	<string>$(HYDROLOGY_SERVICE_KEY)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
