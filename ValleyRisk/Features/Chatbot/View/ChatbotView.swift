@@ -301,7 +301,7 @@ private extension ChatbotView {
                 .focused($isInputFocused)
                 .submitLabel(.send)
                 .onSubmit(sendMessage)
-                .disabled(!viewModel.isSelectedValleyDetailAvailable)
+.disabled(!viewModel.isSelectedValleyDetailAvailable || viewModel.isRequesting)
                 .accessibilityIdentifier("chatbot-input-field")
 
             if viewModel.canSend {
