@@ -30,11 +30,6 @@ struct SplashView: View {
                     .frame(width: 96, height: 96)
                     .offset(y: isBobbing ? -4 : 4)
                     .shadow(color: Color.appBlue.opacity(0.25), radius: 24, y: 12)
-
-                Text("Threshold")
-                    .font(.pretendard(.bold, size: 24))
-                    .kerning(-0.6)
-                    .foregroundStyle(.black)
             }
             .scaleEffect(scale)
             .opacity(opacity)
