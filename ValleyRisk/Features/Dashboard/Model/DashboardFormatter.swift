@@ -8,7 +8,7 @@ import Foundation
 /// 대시보드 표시용 문자열 포맷 함수 모음입니다.
 ///
 /// 실데이터 연동 시 ContentViewModel의 요약 결과를 표시용 모델로 매핑할 때 사용합니다.
-enum DashboardFormatter {
+nonisolated enum DashboardFormatter {
 
     /// 수위 변화량. 양수는 +, 0은 부호 없이 소수 둘째 자리까지 표기합니다.
     static func deltaText(_ delta: Double) -> String {

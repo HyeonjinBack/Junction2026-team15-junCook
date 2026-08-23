@@ -438,11 +438,11 @@ nonisolated struct RegionWaterPlaySummary: Equatable {
 
 extension RegionSummaryBuilder {
     /// 얕다고 볼 평균 수심의 상한입니다. 단위는 m입니다.
-    static let shallowDepth: Double = 1.0
+    nonisolated static let shallowDepth: Double = 1.0
     /// 성인 키 기준입니다. 단위는 m입니다.
-    static let adultHeight: Double = 1.8
+    nonisolated static let adultHeight: Double = 1.8
     /// 계곡과 물놀이 지점을 같은 곳으로 볼 최대 거리입니다. 단위는 km입니다.
-    static let waterPlayMaximumDistance: Double = 5.0
+    nonisolated static let waterPlayMaximumDistance: Double = 5.0
 
     /// 계곡마다 가장 가까운 물놀이관리지역을 붙입니다.
     ///

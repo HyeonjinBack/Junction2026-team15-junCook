@@ -43,9 +43,11 @@ struct DashboardHeaderView: View {
     }
 
     private var headline: some View {
-        (Text(summary.headlinePrefix).foregroundColor(.black)
-            + Text(summary.headlineHighlight).foregroundColor(summary.trend.color)
-            + Text(summary.headlineSuffix).foregroundColor(.black))
+        let prefix = Text(summary.headlinePrefix).foregroundColor(.black)
+        let highlight = Text(summary.headlineHighlight).foregroundColor(summary.trend.color)
+        let suffix = Text(summary.headlineSuffix).foregroundColor(.black)
+
+        return Text("\(prefix)\(highlight)\(suffix)")
             .font(.pretendard(.semiBold, size: 28))
             .kerning(-0.7)
             .lineSpacing(8)

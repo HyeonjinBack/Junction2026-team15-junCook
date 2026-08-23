@@ -11,7 +11,7 @@ import Combine
 @MainActor
 final class ContentViewModel: ObservableObject {
     /// 물놀이관리지역을 받아 올 시도입니다.
-    static let targetSidoName = "경상북도"
+    nonisolated static let targetSidoName = "경상북도"
 
     let networkClient: NetworkClient
     /// 물놀이관리지역은 정적 자료이자 호출 수가 가장 많은 조회라 캐시를 끼웁니다.
@@ -105,7 +105,6 @@ final class ContentViewModel: ObservableObject {
     }
 
     /// 향후 챗봇 화면에서 계산이 끝난 스냅샷과 질문을 전달하는 진입점입니다.
-    @discardableResult
     /// 홈의 Gemini 버튼을 직접 눌렀을 때만 API를 한 번 호출합니다.
     ///
     /// 아직 계산식 통합 전이므로 TourAPI에서 받은 계곡 식별 정보만 사실로 넣고,

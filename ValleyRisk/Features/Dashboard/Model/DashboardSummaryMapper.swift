@@ -174,7 +174,7 @@ enum DashboardSummaryMapper {
     }
 
     /// 주소에서 시군 이름을 뽑습니다. "경상북도 봉화군 …" → "봉화"
-    static func region(fromAddress address: String?) -> String {
+    nonisolated static func region(fromAddress address: String?) -> String {
         guard let address else { return "기타" }
 
         let tokens = address.split(separator: " ")
