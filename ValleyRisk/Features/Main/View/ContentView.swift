@@ -12,16 +12,20 @@ enum AppTab: Hashable {
     case search
 }
 
+private struct ChatbotPresentation: Identifiable {
+    let id = UUID()
+    let viewModel: ChatbotViewModel
+}
+
 struct ContentView: View {
     /// API 호출 스위치입니다. UI만 볼 때는 false로 두면 목 데이터가 표시됩니다.
     private static let isAPIFetchEnabled = true
 
     @StateObject private var viewModel = ContentViewModel()
     @State private var selectedTab: AppTab = .dashboard
-    @State private var isChatbotPresented = false
     /// 스플래시가 끝나면 true가 되어 본 화면이 드러납니다.
     @State private var isSplashDone = false
-    @State private var chatbotViewModel: ChatbotViewModel?
+    @State private var chatbotPresentation: ChatbotPresentation?
     /// 키보드가 떠 있는 동안에는 챗봇 버튼을 시스템 탭바와 함께 숨깁니다.
     @State private var isKeyboardVisible = false
 
@@ -86,28 +90,27 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-        }
-        .fullScreenCover(
-            isPresented: $isChatbotPresented,
-            onDismiss: {
-                chatbotViewModel = nil
-            }
-        ) {
-            if let chatbotViewModel {
-                ChatbotView(
-                    viewModel: chatbotViewModel,
-                    valleyRegionLabels: chatbotValleyRegionLabels,
-                    onClose: closeChatbot
-                )
-            }
 
-            // 스플래시는 모든 화면 위를 덮고, 끝나면 바로 홈이 나타납니다.
+            // 앱이 시작될 때 모든 화면 위를 덮고, 끝나면 홈을 드러냅니다.
             if !isSplashDone {
                 SplashView {
                     isSplashDone = true
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .zIndex(10)
             }
+        }
+        .fullScreenCover(
+            item: $chatbotPresentation,
+            onDismiss: {
+                chatbotPresentation = nil
+            }
+        ) { presentation in
+            ChatbotView(
+                viewModel: presentation.viewModel,
+                valleyRegionLabels: chatbotValleyRegionLabels,
+                onClose: closeChatbot
+            )
         }
         .task {
             guard Self.isAPIFetchEnabled else { return }
@@ -117,10 +120,10 @@ struct ContentView: View {
             await viewModel.fetchGyeongbukSummary()
         }
         .onChange(of: viewModel.riskSnapshots) { _, snapshots in
-            chatbotViewModel?.updateSnapshots(snapshots)
+            chatbotPresentation?.viewModel.updateSnapshots(snapshots)
         }
         .onChange(of: viewModel.valleyDetailTexts) { _, detailTexts in
-            chatbotViewModel?.updateValleyDetailTexts(detailTexts)
+            chatbotPresentation?.viewModel.updateValleyDetailTexts(detailTexts)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = true }
@@ -136,13 +139,12 @@ struct ContentView: View {
             valleyDetailTexts: viewModel.valleyDetailTexts
         )
 
-        chatbotViewModel = chatViewModel
-        isChatbotPresented = true
+        chatbotPresentation = ChatbotPresentation(viewModel: chatViewModel)
     }
 
     private func closeChatbot() {
-        chatbotViewModel?.cancelRequest()
-        isChatbotPresented = false
+        chatbotPresentation?.viewModel.cancelRequest()
+        chatbotPresentation = nil
     }
 
     private var chatbotValleyRegionLabels: [String: String] {
