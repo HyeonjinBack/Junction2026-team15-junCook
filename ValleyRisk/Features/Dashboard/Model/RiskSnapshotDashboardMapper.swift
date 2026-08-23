@@ -116,7 +116,7 @@ nonisolated enum RiskSnapshotDashboardMapper {
     }
 }
 
-private extension RiskSnapshotDashboardMapper {
+nonisolated private extension RiskSnapshotDashboardMapper {
     static func dictionaryByValley<Value>(
         _ values: [Value],
         name: KeyPath<Value, String>

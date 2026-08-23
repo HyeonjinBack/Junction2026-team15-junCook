@@ -57,7 +57,7 @@ struct ValleyListRow: View {
     private var thumbnail: some View {
         Group {
             if let imageURL = item.imageURL {
-                AsyncImage(url: imageURL) { image in
+                CachedAsyncImage(url: imageURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     thumbnailPlaceholder
